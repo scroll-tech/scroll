@@ -206,7 +206,7 @@ func (bp *BatchProverTask) Assign(ctx *gin.Context, getTaskParameter *coordinato
 	if getTaskParameter.Universal {
 		var metadata []byte
 
-		taskMsg, metadata, err = bp.applyUniversal(taskMsg)
+		taskMsg, metadata, err = bp.applyUniversal(taskMsg, nil)
 		if err != nil {
 			bp.recoverActiveAttempts(ctx, batchTask)
 			log.Error("Generate universal prover task failure", "task_id", batchTask.Hash, "type", "batch", "err", err)

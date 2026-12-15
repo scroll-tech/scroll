@@ -1,7 +1,6 @@
 package provertask
 
 import (
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -51,6 +50,9 @@ type BaseProverTask struct {
 	blockOrm           *orm.L2Block
 	proverTaskOrm      *orm.ProverTask
 	proverBlockListOrm *orm.ProverBlockList
+
+	// decryptionKeys is set for chunk tasks in validium mode.
+	decryptionKeys *decryptionKeys
 }
 
 type proverTaskContext struct {
@@ -199,19 +201,11 @@ func (b *BaseProverTask) checkParameter(ctx *gin.Context) (*proverTaskContext, e
 	return &ptc, nil
 }
 
-func (b *BaseProverTask) applyUniversal(schema *coordinatorType.GetTaskSchema) (*coordinatorType.GetTaskSchema, []byte, error) {
+// applyUniversal builds the universal task. decryptionKey is set only for a validium chunk task.
+func (b *BaseProverTask) applyUniversal(schema *coordinatorType.GetTaskSchema, decryptionKey []byte) (*coordinatorType.GetTaskSchema, []byte, error) {
 	expectedVk, ok := b.expectedVk[schema.HardForkName]
 	if !ok {
 		return nil, nil, fmt.Errorf("no expectedVk found from hardfork %s", schema.HardForkName)
-	}
-
-	var decryptionKey []byte
-	if b.cfg.L2.ValidiumMode {
-		var err error
-		decryptionKey, err = hex.DecodeString(b.cfg.Sequencer.DecryptionKey)
-		if err != nil {
-			return nil, nil, fmt.Errorf("sequencer decryption key hex-decoding failed")
-		}
 	}
 
 	ok, uTaskData, metadata, _ := libzkp.GenerateUniversalTask(schema.TaskType, schema.TaskData, schema.HardForkName, expectedVk, decryptionKey)
