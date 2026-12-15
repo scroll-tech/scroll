@@ -1070,14 +1070,12 @@ func (r *Layer2Relayer) constructCommitBatchPayloadValidium(batch *dbBatchWithCh
 	lastChunk := batch.Chunks[len(batch.Chunks)-1]
 	commitment := common.HexToHash(lastChunk.EndBlockHash)
 
-	var version uint8
-	if encoding.CodecVersion(batch.Batch.CodecVersion) == encoding.CodecV8 || encoding.CodecVersion(batch.Batch.CodecVersion) == encoding.CodecV9 || encoding.CodecVersion(batch.Batch.CodecVersion) == encoding.CodecV10 {
-		// Validium version line starts with v1,
-		// but rollup-relayer behavior follows v10.
-		version = 1
-	} else {
-		return nil, 0, 0, fmt.Errorf("unexpected codec version %d for validium mode", batch.Batch.CodecVersion)
+	// Commit with the version byte of the stored header, so the batch hash on L1 equals the
+	// stored hash. A batch proposed in rollup mode has another header and cannot commit here.
+	if len(batch.Batch.BatchHeader) != rutils.ValidiumBatchHeaderSize {
+		return nil, 0, 0, fmt.Errorf("batch %d has a %d-byte header, not a validium header: it was proposed in rollup mode", batch.Batch.Index, len(batch.Batch.BatchHeader))
 	}
+	version := batch.Batch.BatchHeader[0]
 
 	calldata, err := r.validiumABI.Pack("commitBatch", version, common.HexToHash(batch.Batch.ParentBatchHash), common.HexToHash(batch.Batch.StateRoot), common.HexToHash(batch.Batch.WithdrawRoot), commitment[:])
 	if err != nil {

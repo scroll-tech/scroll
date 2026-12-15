@@ -72,6 +72,6 @@ func TestGetBatchMetadataValidiumHeader(t *testing.T) {
 	assert.Len(t, meta.BatchBytes, 137)
 
 	// version 1, big-endian batch index 1
-	assert.Equal(t, uint8(1), meta.BatchBytes[0])
+	assert.Equal(t, ValidiumBatchVersion, meta.BatchBytes[0], "the STF version, as zkvm-prover requires")
 	assert.Equal(t, batch.ParentBatchHash.Bytes(), meta.BatchBytes[9:41])
 }
