@@ -202,7 +202,7 @@ func (bp *BundleProverTask) Assign(ctx *gin.Context, getTaskParameter *coordinat
 	}
 	if getTaskParameter.Universal {
 		var metadata []byte
-		taskMsg, metadata, err = bp.applyUniversal(taskMsg)
+		taskMsg, metadata, err = bp.applyUniversal(taskMsg, nil)
 		if err != nil {
 			bp.recoverActiveAttempts(ctx, bundleTask)
 			log.Error("Generate universal prover task failure", "task_id", bundleTask.Hash, "type", "bundle", "err", err)

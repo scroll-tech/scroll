@@ -51,6 +51,13 @@ func NewChunkProverTask(cfg *config.Config, chainCfg *params.ChainConfig, db *go
 		}, []string{"fork_name"}),
 		chunkTaskGetTaskProver: newGetTaskCounterVec(promauto.With(reg), "chunk"),
 	}
+	if cfg.L2 != nil && cfg.L2.ValidiumMode {
+		keys, err := newDecryptionKeys(cfg)
+		if err != nil {
+			log.Crit("Cannot start the coordinator in validium mode: a sequencer decryption key is missing or invalid", "err", err)
+		}
+		cp.decryptionKeys = keys
+	}
 	return cp
 }
 
@@ -201,7 +208,19 @@ func (cp *ChunkProverTask) Assign(ctx *gin.Context, getTaskParameter *coordinato
 
 	if getTaskParameter.Universal {
 		var metadata []byte
-		taskMsg, metadata, err = cp.applyUniversal(taskMsg)
+		var decryptionKey []byte
+		if cp.decryptionKeys != nil {
+			decryptionKey, err = cp.decryptionKeys.forChunk(ctx.Copy(), chunkTask)
+			if err != nil {
+				cp.recoverActiveAttempts(ctx, chunkTask)
+				log.Error("Cannot assign the chunk task: no decryption key for its L1 messages",
+					"task_id", chunkTask.Hash, "chunk_index", chunkTask.Index,
+					"l1_messages_before", chunkTask.TotalL1MessagesPoppedBefore,
+					"l1_messages_in_chunk", chunkTask.TotalL1MessagesPoppedInChunk, "err", err)
+				return nil, ErrCoordinatorInternalFailure
+			}
+		}
+		taskMsg, metadata, err = cp.applyUniversal(taskMsg, decryptionKey)
 		if err != nil {
 			cp.recoverActiveAttempts(ctx, chunkTask)
 			log.Error("Generate universal prover task failure", "task_id", chunkTask.Hash, "type", "chunk", "err", err)

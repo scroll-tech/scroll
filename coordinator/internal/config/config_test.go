@@ -44,7 +44,7 @@ func TestConfig(t *testing.T) {
 			"login_expire_duration_sec": 3600
   		},
     	"sequencer": {
-     		"decryption_key": "sequencer decryption key"
+     		"decryption_keys": ["sequencer decryption key"]
      	}
 	}`
 
