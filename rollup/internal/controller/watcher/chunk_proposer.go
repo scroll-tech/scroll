@@ -20,6 +20,8 @@ import (
 
 // ChunkProposer proposes chunks based on available unchunked blocks.
 type ChunkProposer struct {
+	keyRotations *KeyRotations // set in validium mode
+
 	ctx context.Context
 	db  *gorm.DB
 
@@ -240,6 +242,11 @@ func (p *ChunkProposer) updateDBChunkInfo(chunk *encoding.Chunk, codecVersion en
 	return nil
 }
 
+// SetKeyRotations makes the proposer end a chunk at each encryption key rotation (validium).
+func (p *ChunkProposer) SetKeyRotations(r *KeyRotations) {
+	p.keyRotations = r
+}
+
 func (p *ChunkProposer) ProposeChunk() error {
 	// unchunkedBlockHeight >= 1, assuming genesis batch with chunk 0, block 0 is committed.
 	unchunkedBlockHeight, err := p.chunkOrm.GetUnchunkedBlockHeight(p.ctx)
@@ -269,6 +276,22 @@ func (p *ChunkProposer) ProposeChunk() error {
 			blocks = blocks[:i]
 			hardforkBoundary = true
 			break
+		}
+	}
+
+	rotationBoundary := false
+	if p.keyRotations != nil {
+		boundaries, err := p.keyRotations.Boundaries(p.ctx)
+		if err != nil {
+			return fmt.Errorf("failed to read encryption key rotations: %w", err)
+		}
+		cut := rotationCut(len(blocks), boundaries, func(i int) (uint64, uint64, bool) { return blockMessages(blocks[i]) })
+		if cut == 0 {
+			return fmt.Errorf("block %d holds L1 messages from both sides of a key rotation", blocks[0].Header.Number.Uint64())
+		}
+		if cut < len(blocks) {
+			blocks = blocks[:cut]
+			rotationBoundary = true
 		}
 	}
 
@@ -339,8 +362,8 @@ func (p *ChunkProposer) ProposeChunk() error {
 		return fmt.Errorf("failed to calculate chunk metrics: %w", calcErr)
 	}
 
-	// No breaking condition met, but hardfork boundary reached
-	if hardforkBoundary {
+	// No breaking condition met, but hardfork or key rotation boundary reached
+	if hardforkBoundary || rotationBoundary {
 		log.Info("hardfork boundary reached, proposing chunk",
 			"block count", len(chunk.Blocks),
 			"codec version", codecVersion,

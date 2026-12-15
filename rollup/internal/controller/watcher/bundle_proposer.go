@@ -20,6 +20,8 @@ import (
 
 // BundleProposer proposes bundles based on available unbundled batches.
 type BundleProposer struct {
+	keyRotations *KeyRotations // set in validium mode
+
 	ctx context.Context
 	db  *gorm.DB
 
@@ -124,6 +126,11 @@ func (p *BundleProposer) UpdateDBBundleInfo(batches []*orm.Batch, codecVersion e
 	return nil
 }
 
+// SetKeyRotations makes the proposer end a bundle at each encryption key rotation (validium).
+func (p *BundleProposer) SetKeyRotations(r *KeyRotations) {
+	p.keyRotations = r
+}
+
 func (p *BundleProposer) proposeBundle() error {
 	firstUnbundledBatchIndex, err := p.bundleOrm.GetFirstUnbundledBatchIndex(p.ctx)
 	if err != nil {
@@ -175,6 +182,31 @@ func (p *BundleProposer) proposeBundle() error {
 			batches = batches[:i]
 			maxBatchesThisBundle = uint64(i) // update maxBlocksThisChunk to trigger chunking, because these blocks are the last blocks before the hardfork
 			break
+		}
+	}
+
+	if p.keyRotations != nil {
+		boundaries, err := p.keyRotations.Boundaries(p.ctx)
+		if err != nil {
+			return fmt.Errorf("failed to read encryption key rotations: %w", err)
+		}
+		var spanErr error
+		cut := rotationCut(len(batches), boundaries, func(i int) (uint64, uint64, bool) {
+			first, last, ok, err := p.batchMessages(batches[i])
+			if err != nil && spanErr == nil {
+				spanErr = err
+			}
+			return first, last, ok
+		})
+		if spanErr != nil {
+			return spanErr
+		}
+		if cut == 0 {
+			return fmt.Errorf("batch %d holds L1 messages from both sides of a key rotation", batches[0].Index)
+		}
+		if cut < len(batches) {
+			batches = batches[:cut]
+			maxBatchesThisBundle = uint64(cut) // propose now: the next batch uses another key
 		}
 	}
 
@@ -253,4 +285,21 @@ func (p *BundleProposer) allBatchesCommittedInSameTXIncluded(batches []*orm.Batc
 	}
 
 	return batches, nil
+}
+
+// batchMessages returns the first and last L1 message index in a batch.
+func (p *BundleProposer) batchMessages(b *orm.Batch) (first, last uint64, ok bool, err error) {
+	start, err := p.chunkOrm.GetChunkByIndex(p.ctx, b.StartChunkIndex)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	end, err := p.chunkOrm.GetChunkByIndex(p.ctx, b.EndChunkIndex)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	total := end.TotalL1MessagesPoppedBefore + uint64(end.TotalL1MessagesPoppedInChunk)
+	if total == start.TotalL1MessagesPoppedBefore {
+		return 0, 0, false, nil
+	}
+	return start.TotalL1MessagesPoppedBefore, total - 1, true, nil
 }

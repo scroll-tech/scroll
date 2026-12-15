@@ -23,6 +23,8 @@ import (
 
 // BatchProposer proposes batches based on available unbatched chunks.
 type BatchProposer struct {
+	keyRotations *KeyRotations // set in validium mode
+
 	ctx context.Context
 	db  *gorm.DB
 
@@ -248,6 +250,11 @@ func (p *BatchProposer) updateDBBatchInfo(batch *encoding.Batch, codecVersion en
 	return nil
 }
 
+// SetKeyRotations makes the proposer end a batch at each encryption key rotation (validium).
+func (p *BatchProposer) SetKeyRotations(r *KeyRotations) {
+	p.keyRotations = r
+}
+
 func (p *BatchProposer) proposeBatch() error {
 	firstUnbatchedChunkIndex, err := p.batchOrm.GetFirstUnbatchedChunkIndex(p.ctx)
 	if err != nil {
@@ -290,6 +297,21 @@ func (p *BatchProposer) proposeBatch() error {
 			dbChunks = dbChunks[:i]
 			maxChunksThisBatch = len(dbChunks) // update maxChunksThisBatch to trigger batching, because these chunks are the last chunks before the hardfork
 			break
+		}
+	}
+
+	if p.keyRotations != nil {
+		boundaries, err := p.keyRotations.Boundaries(p.ctx)
+		if err != nil {
+			return fmt.Errorf("failed to read encryption key rotations: %w", err)
+		}
+		cut := rotationCut(len(dbChunks), boundaries, func(i int) (uint64, uint64, bool) { return chunkMessages(dbChunks[i]) })
+		if cut == 0 {
+			return fmt.Errorf("chunk %d holds L1 messages from both sides of a key rotation", dbChunks[0].Index)
+		}
+		if cut < len(dbChunks) {
+			dbChunks = dbChunks[:cut]
+			maxChunksThisBatch = len(dbChunks) // propose now: the next chunk uses another key
 		}
 	}
 
