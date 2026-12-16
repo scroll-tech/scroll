@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/scroll-tech/go-ethereum"
@@ -43,7 +44,23 @@ func cutAtBlock(n int, last uint64, endBlock func(i int) uint64) (cut int, reach
 var (
 	selectorMessageQueuePaused          = crypto.Keccak256([]byte("messageQueuePaused()"))[:4]
 	selectorNextCrossDomainMessageIndex = crypto.Keccak256([]byte("nextCrossDomainMessageIndex()"))[:4]
+	selectorGetLatestEncryptionKey      = crypto.Keccak256([]byte("getLatestEncryptionKey()"))[:4]
 )
+
+// RollupContractMigrated reports whether the L1 rollup contract is already ScrollChainValidiumV2:
+// only it answers getLatestEncryptionKey, and only after migrate. A rollup-mode relayer must not
+// run then: its commits would revert, and its rollup-encoded batches would block validium mode.
+func RollupContractMigrated(ctx context.Context, l1 *ethclient.Client, scrollChain common.Address) (bool, error) {
+	_, err := l1.CallContract(ctx, ethereum.CallMsg{To: &scrollChain, Data: selectorGetLatestEncryptionKey}, nil)
+	switch {
+	case err == nil:
+		return true, nil
+	case strings.Contains(err.Error(), "execution reverted"):
+		return false, nil // the rollup contract has no such function
+	default:
+		return false, fmt.Errorf("ScrollChain.getLatestEncryptionKey: %w", err)
+	}
+}
 
 // CheckLastRollupBlock checks that block last may be the last rollup block: the L1 message queue
 // is paused, and L2 includes every queued L1 message at or before block last.

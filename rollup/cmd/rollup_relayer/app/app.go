@@ -134,7 +134,12 @@ func action(ctx *cli.Context) error {
 		chunkProposer.SetKeyRotations(rotations)
 		batchProposer.SetKeyRotations(rotations)
 		bundleProposer.SetKeyRotations(rotations)
-	} else if last := cfg.L2Config.LastRollupBlock; last != 0 {
+	} else {
+		if err = checkRollupContract(subCtx, cfg, genesis); err != nil {
+			log.Crit("rollup mode cannot start", "error", err)
+		}
+	}
+	if last := cfg.L2Config.LastRollupBlock; last != 0 && !cfg.L2Config.RelayerConfig.ValidiumMode {
 		if err = checkLastRollupBlock(subCtx, cfg, genesis, db, l2client, last); err != nil {
 			log.Crit("last_rollup_block is not valid", "last_rollup_block", last, "error", err)
 		}
@@ -217,10 +222,7 @@ func Run() {
 // checkLastRollupBlock checks block last before the rollup-mode relayer stops at it: the L1 queue
 // is paused, L2 includes every queued message at or before it, and no chunk extends past it.
 func checkLastRollupBlock(ctx context.Context, cfg *config.Config, genesis *core.Genesis, db *gorm.DB, l2client *rpc.Client, last uint64) error {
-	if cfg.L1Config == nil || cfg.L1Config.Endpoint == "" {
-		return fmt.Errorf("l1_config.endpoint is required to check last_rollup_block")
-	}
-	l1Client, err := ethclient.Dial(cfg.L1Config.Endpoint)
+	l1Client, err := ethclient.Dial(cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
 	if err != nil {
 		return fmt.Errorf("failed to connect to L1: %w", err)
 	}
@@ -235,6 +237,24 @@ func checkLastRollupBlock(ctx context.Context, cfg *config.Config, genesis *core
 	}
 	if unchunked > last+1 {
 		return fmt.Errorf("blocks up to %d are already in chunks, past the last rollup block", unchunked-1)
+	}
+	return nil
+}
+
+// checkRollupContract refuses rollup mode once the L1 contract is the validium contract, for
+// example a rollup-mode restart after operation 2 by mistake.
+func checkRollupContract(ctx context.Context, cfg *config.Config, genesis *core.Genesis) error {
+	l1Client, err := ethclient.Dial(cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
+	if err != nil {
+		return fmt.Errorf("failed to connect to L1: %w", err)
+	}
+	defer l1Client.Close()
+	migrated, err := watcher.RollupContractMigrated(ctx, l1Client, genesis.Config.Scroll.L1Config.ScrollChainAddress)
+	if err != nil {
+		return err
+	}
+	if migrated {
+		return fmt.Errorf("ScrollChain is already the validium contract: set validium_mode and restart")
 	}
 	return nil
 }
