@@ -26,6 +26,11 @@ type L2Config struct {
 	BundleProposerConfig *BundleProposerConfig `json:"bundle_proposer_config"`
 	// The blob_uploader config
 	BlobUploaderConfig *BlobUploaderConfig `json:"blob_uploader_config"`
+	// LastRollupBlock is X, the last L2 block that goes to L1 in a rollup batch (rollup mode only;
+	// 0: none). With it, the relayer proposes nothing after X and closes the chunk, batch and
+	// bundle that end at X at once, while the sequencer keeps producing blocks. After the contract
+	// upgrade, restart in validium mode without it: the relayer continues from X+1.
+	LastRollupBlock uint64 `json:"last_rollup_block,omitempty"`
 }
 
 // ChunkProposerConfig loads chunk_proposer configuration items.

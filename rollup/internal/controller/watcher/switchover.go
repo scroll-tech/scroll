@@ -1,0 +1,109 @@
+package watcher
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/big"
+	"time"
+
+	"github.com/scroll-tech/go-ethereum"
+	"github.com/scroll-tech/go-ethereum/common"
+	"github.com/scroll-tech/go-ethereum/crypto"
+	"github.com/scroll-tech/go-ethereum/ethclient"
+	"github.com/scroll-tech/go-ethereum/log"
+	"github.com/scroll-tech/go-ethereum/rpc"
+)
+
+// The rollup-to-validium switchover without downtime.
+//
+// The operator picks X, the last L2 block that goes to L1 in a rollup batch, after operation 1
+// paused the L1 message queue and L2 included every queued message. With last_rollup_block = X,
+// the rollup-mode relayer proposes no chunk after X and closes the chunk, batch and bundle that
+// end at X at once. The sequencer keeps producing blocks. After operation 2 (the contract
+// upgrade, at any time), the relayer restarts in validium mode on the same database and proposes
+// from X+1. It waits until l2geth reports the first encryption key, so it never commits a
+// validium batch before the upgrade is final on L1.
+
+// cutAtBlock returns the number of leading items that end at or before block last, and whether the
+// last of them ends exactly at last. endBlock returns the end block of item i; items are in order.
+func cutAtBlock(n int, last uint64, endBlock func(i int) uint64) (cut int, reachesLast bool) {
+	for i := 0; i < n; i++ {
+		end := endBlock(i)
+		if end > last {
+			return i, false
+		}
+		if end == last {
+			return i + 1, true
+		}
+	}
+	return n, false
+}
+
+var (
+	selectorMessageQueuePaused          = crypto.Keccak256([]byte("messageQueuePaused()"))[:4]
+	selectorNextCrossDomainMessageIndex = crypto.Keccak256([]byte("nextCrossDomainMessageIndex()"))[:4]
+)
+
+// CheckLastRollupBlock checks that block last may be the last rollup block: the L1 message queue
+// is paused, and L2 includes every queued L1 message at or before block last.
+func CheckLastRollupBlock(ctx context.Context, l1 *ethclient.Client, l2 *rpc.Client, queue common.Address, last uint64) error {
+	call := func(selector []byte) ([]byte, error) {
+		out, err := l1.CallContract(ctx, ethereum.CallMsg{To: &queue, Data: selector}, nil)
+		if err == nil && len(out) != 32 {
+			err = fmt.Errorf("unexpected return length %d", len(out))
+		}
+		return out, err
+	}
+
+	paused, err := call(selectorMessageQueuePaused)
+	if err != nil {
+		return fmt.Errorf("L1MessageQueueV2.messageQueuePaused (needs the operation Q implementation): %w", err)
+	}
+	if new(big.Int).SetBytes(paused).Sign() == 0 {
+		return errors.New("the L1 message queue is not paused: execute operation 1 first")
+	}
+
+	next, err := call(selectorNextCrossDomainMessageIndex)
+	if err != nil {
+		return fmt.Errorf("L1MessageQueueV2.nextCrossDomainMessageIndex: %w", err)
+	}
+	queued := new(big.Int).SetBytes(next)
+
+	header, err := ethclient.NewClient(l2).HeaderByNumber(ctx, new(big.Int).SetUint64(last))
+	if err != nil {
+		return fmt.Errorf("L2 block %d: %w", last, err)
+	}
+	// l2geth returns a plain JSON number here, not a hex string.
+	var included *uint64
+	if err := l2.CallContext(ctx, &included, "scroll_getFirstQueueIndexNotInL2Block", header.Hash()); err != nil {
+		return fmt.Errorf("scroll_getFirstQueueIndexNotInL2Block(%d): %w", last, err)
+	}
+	if included == nil {
+		return fmt.Errorf("l2geth has no L1 message index for block %d", last)
+	}
+	if queued.Cmp(new(big.Int).SetUint64(*included)) != 0 {
+		return fmt.Errorf("L2 block %d includes L1 messages up to index %d, but L1 queued up to %s: pick a later block", last, *included, queued)
+	}
+	return nil
+}
+
+// WaitForEncryptionKey blocks until l2geth reports at least one encryption key, so that the
+// validium-mode relayer starts only after operation 2 is final on L1.
+func WaitForEncryptionKey(ctx context.Context, k *KeyRotations, poll time.Duration) error {
+	for {
+		n, err := k.count(ctx)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		log.Info("Waiting for the first encryption key on l2geth: operation 2 is not final on L1 yet")
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}

@@ -27,14 +27,30 @@ func NewKeyRotations(client *rpc.Client) *KeyRotations {
 	return &KeyRotations{client: client}
 }
 
-// Boundaries returns the first L1 message index of each key after key 0.
-func (k *KeyRotations) Boundaries(ctx context.Context) ([]uint64, error) {
-	var keys []struct {
-		KeyID    hexutil.Uint64 `json:"keyId"`
-		MsgIndex hexutil.Uint64 `json:"msgIndex"`
-	}
+type encryptionKeyEntry struct {
+	KeyID    hexutil.Uint64 `json:"keyId"`
+	MsgIndex hexutil.Uint64 `json:"msgIndex"`
+}
+
+func (k *KeyRotations) keys(ctx context.Context) ([]encryptionKeyEntry, error) {
+	var keys []encryptionKeyEntry
 	if err := k.client.CallContext(ctx, &keys, "scroll_getEncryptionKeys"); err != nil {
 		return nil, fmt.Errorf("scroll_getEncryptionKeys: %w", err)
+	}
+	return keys, nil
+}
+
+// count returns the number of encryption keys that l2geth has synced from L1.
+func (k *KeyRotations) count(ctx context.Context) (int, error) {
+	keys, err := k.keys(ctx)
+	return len(keys), err
+}
+
+// Boundaries returns the first L1 message index of each key after key 0.
+func (k *KeyRotations) Boundaries(ctx context.Context) ([]uint64, error) {
+	keys, err := k.keys(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var boundaries []uint64
 	for _, key := range keys {

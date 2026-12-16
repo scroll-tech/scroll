@@ -23,7 +23,8 @@ import (
 
 // BatchProposer proposes batches based on available unbatched chunks.
 type BatchProposer struct {
-	keyRotations *KeyRotations // set in validium mode
+	keyRotations    *KeyRotations // set in validium mode
+	lastRollupBlock uint64        // set in rollup mode for the validium switchover; 0: none
 
 	ctx context.Context
 	db  *gorm.DB
@@ -251,6 +252,12 @@ func (p *BatchProposer) updateDBBatchInfo(batch *encoding.Batch, codecVersion en
 }
 
 // SetKeyRotations makes the proposer end a batch at each encryption key rotation (validium).
+// SetLastRollupBlock makes the proposer stop at block last: nothing after it, and the group that
+// ends at it is proposed at once (rollup mode, before the validium switchover).
+func (p *BatchProposer) SetLastRollupBlock(last uint64) {
+	p.lastRollupBlock = last
+}
+
 func (p *BatchProposer) SetKeyRotations(r *KeyRotations) {
 	p.keyRotations = r
 }
@@ -297,6 +304,17 @@ func (p *BatchProposer) proposeBatch() error {
 			dbChunks = dbChunks[:i]
 			maxChunksThisBatch = len(dbChunks) // update maxChunksThisBatch to trigger batching, because these chunks are the last chunks before the hardfork
 			break
+		}
+	}
+
+	if p.lastRollupBlock > 0 {
+		cut, reached := cutAtBlock(len(dbChunks), p.lastRollupBlock, func(i int) uint64 { return dbChunks[i].EndBlockNumber })
+		if cut == 0 {
+			return nil // chunks after the last rollup block wait for validium mode
+		}
+		dbChunks = dbChunks[:cut]
+		if reached {
+			maxChunksThisBatch = len(dbChunks) // propose now: this batch ends at the last rollup block
 		}
 	}
 
