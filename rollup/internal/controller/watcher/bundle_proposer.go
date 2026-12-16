@@ -294,5 +294,5 @@ func (p *BundleProposer) batchConsumed(b *orm.Batch) (before, after uint64, err 
 	if err != nil {
 		return 0, 0, err
 	}
-	return start.TotalL1MessagesPoppedBefore, end.TotalL1MessagesPoppedBefore + uint64(end.TotalL1MessagesPoppedInChunk), nil
+	return start.TotalL1MessagesPoppedBefore, end.TotalL1MessagesPoppedBefore + end.TotalL1MessagesPoppedInChunk, nil
 }

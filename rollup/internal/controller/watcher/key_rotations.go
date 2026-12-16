@@ -108,5 +108,5 @@ func blockConsumed(b *encoding.Block, rotations []uint64) (before, after uint64,
 
 // chunkConsumed returns the L1 messages that a chunk consumes.
 func chunkConsumed(c *orm.Chunk) (before, after uint64) {
-	return c.TotalL1MessagesPoppedBefore, c.TotalL1MessagesPoppedBefore + uint64(c.TotalL1MessagesPoppedInChunk)
+	return c.TotalL1MessagesPoppedBefore, c.TotalL1MessagesPoppedBefore + c.TotalL1MessagesPoppedInChunk
 }

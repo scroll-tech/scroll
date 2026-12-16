@@ -118,7 +118,7 @@ func (k *decryptionKeys) forChunk(ctx context.Context, chunk *orm.Chunk) ([]byte
 	if len(keys) == 0 {
 		return nil, errors.New("l2geth has no encryption key")
 	}
-	total := chunk.TotalL1MessagesPoppedBefore + uint64(chunk.TotalL1MessagesPoppedInChunk)
+	total := chunk.TotalL1MessagesPoppedBefore + chunk.TotalL1MessagesPoppedInChunk
 	return k.private[hex.EncodeToString(keyInForce(keys, total).Key)], nil
 }
 
