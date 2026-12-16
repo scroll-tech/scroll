@@ -285,17 +285,11 @@ func (p *ChunkProposer) ProposeChunk() error {
 		if err != nil {
 			return fmt.Errorf("failed to read encryption key rotations: %w", err)
 		}
-		var blockErr error
-		cut := keyCut(len(blocks), boundaries, func(i int) (uint64, uint64) {
-			before, after, err := blockConsumed(blocks[i], boundaries)
-			if err != nil && blockErr == nil {
-				blockErr = err
-			}
-			return before, after
-		})
-		if blockErr != nil {
-			return blockErr
+		consumed, err := blocksConsumed(blocks, boundaries)
+		if err != nil {
+			return err
 		}
+		cut := keyCut(len(blocks), boundaries, func(i int) (uint64, uint64) { return consumed[i][0], consumed[i][1] })
 		if cut < len(blocks) {
 			blocks = blocks[:cut]
 			rotationBoundary = true

@@ -67,6 +67,20 @@ func keyCut(n int, rotations []uint64, consumed func(i int) (before, after uint6
 	return n
 }
 
+// blocksConsumed returns the L1 messages that each block consumes, as [before, after]. It checks
+// every block, the first one too: keyCut never inspects the first item.
+func blocksConsumed(blocks []*encoding.Block, rotations []uint64) ([][2]uint64, error) {
+	out := make([][2]uint64, len(blocks))
+	for i, b := range blocks {
+		before, after, err := blockConsumed(b, rotations)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = [2]uint64{before, after}
+	}
+	return out, nil
+}
+
 // blockConsumed returns the L1 messages that a block consumes. It fails if the block holds
 // messages from both sides of a rotation, which l2geth never builds.
 func blockConsumed(b *encoding.Block, rotations []uint64) (before, after uint64, err error) {

@@ -63,3 +63,25 @@ func TestBlockConsumed(t *testing.T) {
 	_, _, err = blockConsumed(block(12, 13), rotations)
 	assert.ErrorContains(t, err, "across the key rotation at 13")
 }
+
+// TestBlocksConsumedChecksFirstBlock: keyCut never inspects the first item, so the check of a block
+// that crosses a rotation must not depend on it.
+func TestBlocksConsumedChecksFirstBlock(t *testing.T) {
+	block := func(indices ...uint64) *encoding.Block {
+		b := &encoding.Block{Header: &types.Header{Number: big.NewInt(7)}}
+		for _, i := range indices {
+			b.Transactions = append(b.Transactions, &types.TransactionData{Type: types.L1MessageTxType, Nonce: i})
+		}
+		return b
+	}
+	rotations := []uint64{13}
+
+	_, err := blocksConsumed([]*encoding.Block{block(12, 13)}, rotations)
+	assert.ErrorContains(t, err, "across the key rotation at 13")
+	_, err = blocksConsumed([]*encoding.Block{block(12, 13), block(14)}, rotations)
+	assert.ErrorContains(t, err, "across the key rotation at 13")
+
+	consumed, err := blocksConsumed([]*encoding.Block{block(10, 12), block(), block(13)}, rotations)
+	assert.NoError(t, err)
+	assert.Equal(t, [][2]uint64{{10, 13}, {0, 0}, {13, 14}}, consumed)
+}
