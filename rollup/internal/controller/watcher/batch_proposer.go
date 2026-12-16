@@ -305,10 +305,7 @@ func (p *BatchProposer) proposeBatch() error {
 		if err != nil {
 			return fmt.Errorf("failed to read encryption key rotations: %w", err)
 		}
-		cut := rotationCut(len(dbChunks), boundaries, func(i int) (uint64, uint64, bool) { return chunkMessages(dbChunks[i]) })
-		if cut == 0 {
-			return fmt.Errorf("chunk %d holds L1 messages from both sides of a key rotation", dbChunks[0].Index)
-		}
+		cut := keyCut(len(dbChunks), boundaries, func(i int) (uint64, uint64) { return chunkConsumed(dbChunks[i]) })
 		if cut < len(dbChunks) {
 			dbChunks = dbChunks[:cut]
 			maxChunksThisBatch = len(dbChunks) // propose now: the next chunk uses another key

@@ -45,53 +45,33 @@ func (k *KeyRotations) Boundaries(ctx context.Context) ([]uint64, error) {
 	return boundaries, nil
 }
 
-// messageRange is the span of L1 message indices in a group of blocks, chunks or batches.
-type messageRange struct {
-	set         bool
-	first, last uint64
-}
-
-// add returns the range extended by the messages first..last (count > 0).
-func (r messageRange) add(first, last uint64) messageRange {
-	if !r.set {
-		return messageRange{set: true, first: first, last: last}
-	}
-	return messageRange{set: true, first: min(r.first, first), last: max(r.last, last)}
-}
-
-// crosses reports whether the range holds messages on both sides of a rotation.
-func (r messageRange) crosses(boundaries []uint64) bool {
-	if !r.set {
-		return false
-	}
-	for _, b := range boundaries {
-		if r.first < b && b <= r.last {
-			return true
+// keyCut returns the number of leading items that may share one chunk, batch or bundle: only
+// the first item may consume the first L1 message under a new key (a rotation index).
+// consumed returns the L1 messages that item i consumes: indices before to after-1.
+//
+// Why this is enough. The coordinator gives a chunk the key in force at its last consumed
+// message, and the prover needs one key per chunk, per batch and per bundle. An item's key
+// changes only where it consumes a rotation index. With the rotation only in the first item,
+// every later item, empty or not, keeps the key of the group. In a chunk, the items are blocks,
+// and l2geth never puts messages from both sides of a rotation in one block (see
+// blockConsumed): so a chunk never holds both sides either.
+func keyCut(n int, rotations []uint64, consumed func(i int) (before, after uint64)) int {
+	for i := 1; i < n; i++ {
+		before, after := consumed(i)
+		for _, r := range rotations {
+			if before <= r && r < after {
+				return i
+			}
 		}
-	}
-	return false
-}
-
-// rotationCut returns the number of leading items whose L1 messages stay on one side of every
-// rotation. span returns an item's messages; ok is false for an item without messages.
-func rotationCut(n int, boundaries []uint64, span func(i int) (first, last uint64, ok bool)) int {
-	var r messageRange
-	for i := 0; i < n; i++ {
-		first, last, ok := span(i)
-		if !ok {
-			continue
-		}
-		next := r.add(first, last)
-		if next.crosses(boundaries) {
-			return i
-		}
-		r = next
 	}
 	return n
 }
 
-// blockMessages returns the first and last L1 message index in a block.
-func blockMessages(b *encoding.Block) (first, last uint64, ok bool) {
+// blockConsumed returns the L1 messages that a block consumes. It fails if the block holds
+// messages from both sides of a rotation, which l2geth never builds.
+func blockConsumed(b *encoding.Block, rotations []uint64) (before, after uint64, err error) {
+	first, ok := uint64(0), false
+	var last uint64
 	for _, tx := range b.Transactions {
 		if tx.Type != types.L1MessageTxType {
 			continue
@@ -101,13 +81,18 @@ func blockMessages(b *encoding.Block) (first, last uint64, ok bool) {
 		}
 		last = tx.Nonce
 	}
-	return first, last, ok
+	if !ok {
+		return 0, 0, nil
+	}
+	for _, r := range rotations {
+		if first < r && r <= last {
+			return 0, 0, fmt.Errorf("block %d holds L1 messages %d to %d, across the key rotation at %d", b.Header.Number.Uint64(), first, last, r)
+		}
+	}
+	return first, last + 1, nil
 }
 
-// chunkMessages returns the first and last L1 message index in a chunk.
-func chunkMessages(c *orm.Chunk) (first, last uint64, ok bool) {
-	if c.TotalL1MessagesPoppedInChunk == 0 {
-		return 0, 0, false
-	}
-	return c.TotalL1MessagesPoppedBefore, c.TotalL1MessagesPoppedBefore + uint64(c.TotalL1MessagesPoppedInChunk) - 1, true
+// chunkConsumed returns the L1 messages that a chunk consumes.
+func chunkConsumed(c *orm.Chunk) (before, after uint64) {
+	return c.TotalL1MessagesPoppedBefore, c.TotalL1MessagesPoppedBefore + uint64(c.TotalL1MessagesPoppedInChunk)
 }
