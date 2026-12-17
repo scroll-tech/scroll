@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/scroll-tech/go-ethereum/common/hexutil"
 	"github.com/scroll-tech/go-ethereum/crypto"
@@ -62,8 +63,14 @@ func newDecryptionKeys(cfg *config.Config) (*decryptionKeys, error) {
 	return k, nil
 }
 
+// scheduleTimeout bounds each scroll_getEncryptionKeys call: the RPC client has no HTTP timeout,
+// and neither the startup context nor the task-assignment context has a deadline.
+const scheduleTimeout = 10 * time.Second
+
 // schedule returns l2geth's keys, and fails if any of them has no configured private key.
 func (k *decryptionKeys) schedule(ctx context.Context) ([]encryptionKey, error) {
+	ctx, cancel := context.WithTimeout(ctx, scheduleTimeout)
+	defer cancel()
 	var keys []encryptionKey
 	if err := k.client.CallContext(ctx, &keys, "scroll_getEncryptionKeys"); err != nil {
 		return nil, fmt.Errorf("scroll_getEncryptionKeys: %w", err)

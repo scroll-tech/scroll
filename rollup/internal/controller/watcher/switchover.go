@@ -93,7 +93,8 @@ func CheckLastRollupBlock(ctx context.Context, l1 *ethclient.Client, l2 *rpc.Cli
 	}
 	// l2geth returns a plain JSON number here, not a hex string.
 	var included *uint64
-	if err := l2.CallContext(ctx, &included, "scroll_getFirstQueueIndexNotInL2Block", header.Hash()); err != nil {
+	hash := header.Hash() //nolint:forbidigo // L2 block: the SDK hashes L2 headers correctly
+	if err := l2.CallContext(ctx, &included, "scroll_getFirstQueueIndexNotInL2Block", hash); err != nil {
 		return fmt.Errorf("scroll_getFirstQueueIndexNotInL2Block(%d): %w", last, err)
 	}
 	if included == nil {
