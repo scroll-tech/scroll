@@ -165,19 +165,14 @@ func encodeBatchHeaderValidium(b *encoding.Batch, codecVersion encoding.CodecVer
 		commitmentOffset   = withdrawRootOffset + withdrawRootSize
 	)
 
-	var version uint8
-	if codecVersion == encoding.CodecV8 || codecVersion == encoding.CodecV9 || codecVersion == encoding.CodecV10 {
-		// Validium version line starts with v1,
-		// but rollup-relayer behavior follows v10.
-		version = 1
-	} else if codecVersion == encoding.CodecV0 {
-		// Special case for genesis batch
-		version = 0
-	} else {
+	// Note: the genesis batch never uses the validium encoding. A validium chain is an existing
+	// rollup chain migrated to validium (ScrollChainValidiumV2) at some batch height, so the
+	// genesis batch (and all pre-migration batches) keep their rollup encoding.
+	if codecVersion != encoding.CodecV8 && codecVersion != encoding.CodecV9 && codecVersion != encoding.CodecV10 {
 		return nil, common.Hash{}, fmt.Errorf("unexpected codec version %d for batch %v in validium mode", codecVersion, b.Index)
 	}
 
-	batchBytes[versionOffset] = version                                                                                    // version
+	batchBytes[versionOffset] = ValidiumBatchVersion                                                                       // version
 	binary.BigEndian.PutUint64(batchBytes[indexOffset:indexOffset+indexSize], b.Index)                                     // batch index
 	copy(batchBytes[parentHashOffset:parentHashOffset+parentHashSize], b.ParentBatchHash[0:parentHashSize])                // parentBatchHash
 	copy(batchBytes[stateRootOffset:stateRootOffset+stateRootSize], stateRoot.Bytes()[0:stateRootSize])                    // postStateRoot
@@ -187,6 +182,15 @@ func encodeBatchHeaderValidium(b *encoding.Batch, codecVersion encoding.CodecVer
 	hash := crypto.Keccak256Hash(batchBytes)
 	return batchBytes, hash, nil
 }
+
+// ValidiumBatchVersion is the version byte of a validium batch header: the STF version, 1.
+// zkvm-prover's batch circuit requires it (ValidiumBatchInfoBuilder), while its tasks and public
+// inputs use the protocol version (domain 1 << 6) + 1 = 65. ScrollChainValidiumV2 routes each
+// bundle proof to the verifier registered for this byte.
+const ValidiumBatchVersion uint8 = 1
+
+// ValidiumBatchHeaderSize is the length of a validium batch header with a 32-byte commitment.
+const ValidiumBatchHeaderSize = 137
 
 // GetBatchMetadata retrieves the metadata of a batch.
 func GetBatchMetadata(batch *encoding.Batch, codecVersion encoding.CodecVersion, validiumMode bool) (*BatchMetadata, error) {

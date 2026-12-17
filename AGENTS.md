@@ -89,7 +89,7 @@ make coordinator_setup
 ### validium_mode Consistency
 - The E2E config (`tests/prover-e2e/*/config.json`) and coordinator config (`coordinator/build/bin/conf/config.json`) must agree on `validium_mode`. Mismatch causes "invalid data length for DABatchV7" errors.
 - For mainnet testing: set `validium_mode: false`.
-- For cloak / validium testing: set `validium_mode: true` and ensure `sequencer.decryption_key` is provided.
+- For cloak / validium testing: set `validium_mode: true` and list every sequencer private key in `sequencer.decryption_keys`.
 
 ### Fork & Block Range Selection
 - Blocks must be post-fork to match the configured codec version. For GalileoV2 (codec V10) on mainnet, use blocks ≥ 33,750,000. Older blocks (e.g., 26,653,680) are Galileo (codec V9) and will fail with "mismatched post-state root".

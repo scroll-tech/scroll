@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -20,6 +21,9 @@ import (
 
 // BundleProposer proposes bundles based on available unbundled batches.
 type BundleProposer struct {
+	keyRotations    *KeyRotations // set in validium mode
+	lastRollupBlock uint64        // set in rollup mode for the validium switchover; 0: none
+
 	ctx context.Context
 	db  *gorm.DB
 
@@ -124,6 +128,17 @@ func (p *BundleProposer) UpdateDBBundleInfo(batches []*orm.Batch, codecVersion e
 	return nil
 }
 
+// SetKeyRotations makes the proposer end a bundle at each encryption key rotation (validium).
+// SetLastRollupBlock makes the proposer stop at block last: nothing after it, and the group that
+// ends at it is proposed at once (rollup mode, before the validium switchover).
+func (p *BundleProposer) SetLastRollupBlock(last uint64) {
+	p.lastRollupBlock = last
+}
+
+func (p *BundleProposer) SetKeyRotations(r *KeyRotations) {
+	p.keyRotations = r
+}
+
 func (p *BundleProposer) proposeBundle() error {
 	firstUnbundledBatchIndex, err := p.bundleOrm.GetFirstUnbundledBatchIndex(p.ctx)
 	if err != nil {
@@ -175,6 +190,52 @@ func (p *BundleProposer) proposeBundle() error {
 			batches = batches[:i]
 			maxBatchesThisBundle = uint64(i) // update maxBlocksThisChunk to trigger chunking, because these blocks are the last blocks before the hardfork
 			break
+		}
+	}
+
+	if p.lastRollupBlock > 0 {
+		var endErr error
+		cut, reached := cutAtBlock(len(batches), p.lastRollupBlock, func(i int) uint64 {
+			end, err := p.chunkOrm.GetChunkByIndex(p.ctx, batches[i].EndChunkIndex)
+			if err != nil {
+				if endErr == nil {
+					endErr = err
+				}
+				return math.MaxUint64 // stop at the failed lookup
+			}
+			return end.EndBlockNumber
+		})
+		if endErr != nil {
+			return endErr
+		}
+		if cut == 0 {
+			return nil // batches after the last rollup block wait for validium mode
+		}
+		batches = batches[:cut]
+		if reached {
+			maxBatchesThisBundle = uint64(cut) // propose now: this bundle ends at the last rollup block
+		}
+	}
+
+	if p.keyRotations != nil {
+		boundaries, err := p.keyRotations.Boundaries(p.ctx)
+		if err != nil {
+			return fmt.Errorf("failed to read encryption key rotations: %w", err)
+		}
+		var spanErr error
+		cut := keyCut(len(batches), boundaries, func(i int) (uint64, uint64) {
+			before, after, err := p.batchConsumed(batches[i])
+			if err != nil && spanErr == nil {
+				spanErr = err
+			}
+			return before, after
+		})
+		if spanErr != nil {
+			return spanErr
+		}
+		if cut < len(batches) {
+			batches = batches[:cut]
+			maxBatchesThisBundle = uint64(cut) // propose now: the next batch uses another key
 		}
 	}
 
@@ -253,4 +314,17 @@ func (p *BundleProposer) allBatchesCommittedInSameTXIncluded(batches []*orm.Batc
 	}
 
 	return batches, nil
+}
+
+// batchConsumed returns the L1 messages that a batch consumes.
+func (p *BundleProposer) batchConsumed(b *orm.Batch) (before, after uint64, err error) {
+	start, err := p.chunkOrm.GetChunkByIndex(p.ctx, b.StartChunkIndex)
+	if err != nil {
+		return 0, 0, err
+	}
+	end, err := p.chunkOrm.GetChunkByIndex(p.ctx, b.EndChunkIndex)
+	if err != nil {
+		return 0, 0, err
+	}
+	return start.TotalL1MessagesPoppedBefore, end.TotalL1MessagesPoppedBefore + end.TotalL1MessagesPoppedInChunk, nil
 }

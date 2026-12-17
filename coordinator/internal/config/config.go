@@ -52,7 +52,9 @@ type Auth struct {
 
 // The sequencer controlled data
 type Sequencer struct {
-	DecryptionKey string `json:"decryption_key"`
+	// DecryptionKeys are the sequencer's private keys (hex). In validium mode every key that l2geth
+	// has synced (scroll_getEncryptionKeys) needs its private key here.
+	DecryptionKeys []string `json:"decryption_keys"`
 }
 
 // Config load configuration items.
