@@ -70,13 +70,29 @@ for ((i=0; i<$VERIFIER_COUNT; i++)); do
   else
     VERIFIER_URL_BASE="$S3_BASE/$SCROLL_ZKVM_VERSION/verifier"
   fi
-  wget ${VERIFIER_URL_BASE}/verifier.bin -O ${ASSET_DIR}/verifier.bin
-  wget ${VERIFIER_URL_BASE}/root_verifier_vk -O ${ASSET_DIR}/root_verifier_vk
-  wget ${VERIFIER_URL_BASE}/openVmVk.json -O ${ASSET_DIR}/openVmVk.json
+  # fetch URL FILE: download, or stop. A failed wget must not leave an S3 error page as the asset.
+  fetch() {
+    if ! wget -q "$1" -O "$2"; then
+      echo "Download failed: $1"
+      rm -f "$2"
+      exit 1
+    fi
+  }
+  fetch "${VERIFIER_URL_BASE}/verifier.bin" "${ASSET_DIR}/verifier.bin"
+  fetch "${VERIFIER_URL_BASE}/openVmVk.json" "${ASSET_DIR}/openVmVk.json"
   # agg_vk.bin: the batch circuit's aggregation VK, mandatory for batch proof
-  # verification (the coordinator refuses to start without it).
-  wget ${VERIFIER_URL_BASE}/agg_vk.bin -O ${ASSET_DIR}/agg_vk.bin
-  
+  # verification (the coordinator refuses to start without it). v0.9.1 and later
+  # publish it only under batch/.
+  if wget -q --spider "${VERIFIER_URL_BASE}/agg_vk.bin"; then
+    fetch "${VERIFIER_URL_BASE}/agg_vk.bin" "${ASSET_DIR}/agg_vk.bin"
+  else
+    fetch "$S3_BASE/releases/$SCROLL_ZKVM_VERSION/batch/agg_vk.bin" "${ASSET_DIR}/agg_vk.bin"
+  fi
+  # root_verifier_vk is optional: without it the coordinator computes it at startup.
+  if wget -q --spider "${VERIFIER_URL_BASE}/root_verifier_vk"; then
+    fetch "${VERIFIER_URL_BASE}/root_verifier_vk" "${ASSET_DIR}/root_verifier_vk"
+  fi
+
   echo "Completed downloading assets for $FORK_NAME"
   echo "---"
 done
