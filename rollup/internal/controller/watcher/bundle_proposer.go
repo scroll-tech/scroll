@@ -128,13 +128,13 @@ func (p *BundleProposer) UpdateDBBundleInfo(batches []*orm.Batch, codecVersion e
 	return nil
 }
 
-// SetKeyRotations makes the proposer end a bundle at each encryption key rotation (validium).
 // SetLastRollupBlock makes the proposer stop at block last: nothing after it, and the group that
 // ends at it is proposed at once (rollup mode, before the validium switchover).
 func (p *BundleProposer) SetLastRollupBlock(last uint64) {
 	p.lastRollupBlock = last
 }
 
+// SetKeyRotations makes the proposer end a bundle at each encryption key rotation (validium).
 func (p *BundleProposer) SetKeyRotations(r *KeyRotations) {
 	p.keyRotations = r
 }

@@ -117,6 +117,7 @@ func WaitForEncryptionKey(ctx context.Context, k *KeyRotations, poll time.Durati
 			return err
 		}
 		if n > 0 {
+			log.Info("l2geth reports the first encryption key: validium mode starts", "keys", n)
 			return nil
 		}
 		log.Info("Waiting for the first encryption key on l2geth: operation 2 is not final on L1 yet")

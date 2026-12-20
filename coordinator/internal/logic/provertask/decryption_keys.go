@@ -11,6 +11,7 @@ import (
 
 	"github.com/scroll-tech/go-ethereum/common/hexutil"
 	"github.com/scroll-tech/go-ethereum/crypto"
+	"github.com/scroll-tech/go-ethereum/log"
 	"github.com/scroll-tech/go-ethereum/rpc"
 
 	"scroll-tech/coordinator/internal/config"
@@ -57,9 +58,11 @@ func newDecryptionKeys(cfg *config.Config) (*decryptionKeys, error) {
 		return nil, fmt.Errorf("dial l2geth: %w", err)
 	}
 	k := &decryptionKeys{client: client, private: private}
-	if _, err := k.schedule(context.Background()); err != nil {
+	keys, err := k.schedule(context.Background())
+	if err != nil {
 		return nil, err
 	}
+	log.Info("Validium decryption keys loaded", "configured", k.publicKeys(), "l2geth_keys", len(keys))
 	return k, nil
 }
 

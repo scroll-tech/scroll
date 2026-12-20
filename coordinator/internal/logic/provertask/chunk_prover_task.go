@@ -30,6 +30,7 @@ type ChunkProverTask struct {
 
 	chunkTaskGetTaskTotal  *prometheus.CounterVec
 	chunkTaskGetTaskProver *prometheus.CounterVec
+	chunkTaskKeyFailure    prometheus.Counter
 }
 
 // NewChunkProverTask new a chunk prover task
@@ -50,6 +51,10 @@ func NewChunkProverTask(cfg *config.Config, chainCfg *params.ChainConfig, db *go
 			Help: "Total number of chunk get task.",
 		}, []string{"fork_name"}),
 		chunkTaskGetTaskProver: newGetTaskCounterVec(promauto.With(reg), "chunk"),
+		chunkTaskKeyFailure: promauto.With(reg).NewCounter(prometheus.CounterOpts{
+			Name: "coordinator_chunk_decryption_key_failure_total",
+			Help: "Chunk tasks not assigned because the validium decryption key could not be resolved.",
+		}),
 	}
 	if cfg.L2 != nil && cfg.L2.ValidiumMode {
 		keys, err := newDecryptionKeys(cfg)
@@ -152,6 +157,7 @@ func (cp *ChunkProverTask) Assign(ctx *gin.Context, getTaskParameter *coordinato
 		if getTaskParameter.Universal && cp.decryptionKeys != nil {
 			key, keyErr := cp.decryptionKeys.forChunk(ctx.Copy(), tmpChunkTask)
 			if keyErr != nil {
+				cp.chunkTaskKeyFailure.Inc()
 				log.Error("Cannot assign the chunk task: no decryption key for its L1 messages",
 					"task_id", tmpChunkTask.Hash, "chunk_index", tmpChunkTask.Index,
 					"l1_messages_before", tmpChunkTask.TotalL1MessagesPoppedBefore,
