@@ -198,6 +198,23 @@ pub struct CircuitConfig {
     /// Required for batch (child=chunk) and bundle (child=batch) proving in v0.9.0+.
     #[serde(default)]
     pub child_circuit_vks: HashMap<ProofType, String>,
+    /// Guest releases this prover serves for the fork, each as its chunk, batch and bundle VKs
+    /// (keys 1, 2, 3). A batch or bundle task takes its child VKs from the release that holds the
+    /// task's own VK, so one config serves the tasks of several releases (for example across the
+    /// switch to validium). Without a match, the child VKs come from `child_circuit_vks`.
+    #[serde(default)]
+    pub releases: Vec<HashMap<ProofType, String>>,
+}
+
+impl CircuitConfig {
+    /// The VK of `child` for an aggregation task of type `parent` whose own VK is `parent_vk`.
+    fn child_vk(&self, parent: ProofType, parent_vk: &str, child: ProofType) -> Option<&String> {
+        self.releases
+            .iter()
+            .find(|release| release.get(&parent).is_some_and(|vk| vk == parent_vk))
+            .and_then(|release| release.get(&child))
+            .or_else(|| self.child_circuit_vks.get(&child))
+    }
 }
 
 pub struct LocalProver {
@@ -351,7 +368,7 @@ impl LocalProver {
                     .config
                     .circuits
                     .get(&req.hard_fork_name)
-                    .and_then(|c| c.child_circuit_vks.get(&child_type))
+                    .and_then(|c| c.child_vk(req.proof_type, &vk, child_type))
                     .ok_or_else(|| {
                         eyre::eyre!(
                             "missing child circuit vk for {:?} in fork {}",
@@ -386,7 +403,7 @@ impl LocalProver {
                         .config
                         .circuits
                         .get(&req.hard_fork_name)
-                        .and_then(|c| c.child_circuit_vks.get(&ProofType::Chunk))
+                        .and_then(|c| c.child_vk(req.proof_type, &vk, ProofType::Chunk))
                         .ok_or_else(|| {
                             eyre::eyre!("missing chunk circuit vk for fork {}", req.hard_fork_name)
                         })?
@@ -498,5 +515,77 @@ impl LocalProver {
         let handler = Arc::new(Mutex::new(UniversalHandler::new(&asset_path)?));
         self.handlers.insert(vk.to_string(), handler.clone());
         Ok(handler)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(json: &str) -> CircuitConfig {
+        serde_json::from_str(json).expect("circuit config")
+    }
+
+    #[test]
+    fn child_vk_follows_the_release_of_the_task() {
+        let c = config(
+            r#"{
+                "workspace_path": "w",
+                "base_url": "https://example.com/releases/v2/",
+                "child_circuit_vks": {"1": "chunk2", "2": "batch2"},
+                "releases": [
+                    {"1": "chunk1", "2": "batch1", "3": "bundle1"},
+                    {"1": "chunk2", "2": "batch2", "3": "bundle2"}
+                ]
+            }"#,
+        );
+        assert_eq!(
+            c.child_vk(ProofType::Batch, "batch1", ProofType::Chunk)
+                .unwrap(),
+            "chunk1"
+        );
+        assert_eq!(
+            c.child_vk(ProofType::Bundle, "bundle1", ProofType::Batch)
+                .unwrap(),
+            "batch1"
+        );
+        assert_eq!(
+            c.child_vk(ProofType::Bundle, "bundle1", ProofType::Chunk)
+                .unwrap(),
+            "chunk1"
+        );
+        assert_eq!(
+            c.child_vk(ProofType::Bundle, "bundle2", ProofType::Batch)
+                .unwrap(),
+            "batch2"
+        );
+        // a VK of no listed release falls back to child_circuit_vks
+        assert_eq!(
+            c.child_vk(ProofType::Batch, "other", ProofType::Chunk)
+                .unwrap(),
+            "chunk2"
+        );
+    }
+
+    #[test]
+    fn child_vk_without_releases_is_unchanged() {
+        let c = config(
+            r#"{
+                "workspace_path": "w",
+                "base_url": "https://example.com/releases/v1/",
+                "child_circuit_vks": {"1": "chunk1", "2": "batch1"}
+            }"#,
+        );
+        assert!(c.releases.is_empty());
+        assert_eq!(
+            c.child_vk(ProofType::Bundle, "any", ProofType::Batch)
+                .unwrap(),
+            "batch1"
+        );
+        assert_eq!(
+            c.child_vk(ProofType::Batch, "any", ProofType::Chunk)
+                .unwrap(),
+            "chunk1"
+        );
     }
 }
