@@ -111,20 +111,36 @@ func TestGetTasksEmpty(t *testing.T) {
 
 func TestGetTasksErrorDoesNotHideTaskOfAnotherType(t *testing.T) {
 	// a prover that holds an assigned chunk task gets an error from the bundle and batch tasks
-	assigned := errors.New("prover is already assigned a task")
-	errs := map[message.ProofType]error{message.ProofTypeBundle: assigned, message.ProofTypeBatch: assigned}
-	resp, _ := getTask(t, `{"prover_height": 1, "task_types": [1, 2, 3]}`, map[message.ProofType]bool{message.ProofTypeChunk: true}, errs)
+	bundleErr := errors.New("bundle: prover is already assigned a task")
+	batchErr := errors.New("batch: prover is already assigned a task")
+	errs := map[message.ProofType]error{message.ProofTypeBundle: bundleErr, message.ProofTypeBatch: batchErr}
+	all := `{"prover_height": 1, "task_types": [1, 2, 3]}`
+	resp, _ := getTask(t, all, map[message.ProofType]bool{message.ProofTypeChunk: true}, errs)
 	assert.Equal(t, types.Success, resp.ErrCode)
 	assert.Equal(t, int(message.ProofTypeChunk), taskType(t, resp))
 
-	// no task anywhere: the first error is the answer
-	resp, _ = getTask(t, `{"prover_height": 1, "task_types": [1, 2, 3]}`, nil, errs)
+	// errors and an empty type: empty, so that the proxy can try another coordinator
+	resp, calls := getTask(t, all, nil, errs)
+	assert.Equal(t, types.ErrCoordinatorEmptyProofData, resp.ErrCode)
+	assert.Len(t, calls, 3)
+
+	// every type failed: the first error is the answer
+	errs[message.ProofTypeChunk] = errors.New("chunk: internal failure")
+	resp, _ = getTask(t, all, nil, errs)
 	assert.Equal(t, types.ErrCoordinatorGetTaskFailure, resp.ErrCode)
-	assert.Contains(t, resp.ErrMsg, assigned.Error())
+	assert.Contains(t, resp.ErrMsg, bundleErr.Error())
 }
 
 func TestGetTasksRefusesUnknownType(t *testing.T) {
-	resp, calls := getTask(t, `{"prover_height": 1, "task_types": [3, 9]}`, map[message.ProofType]bool{message.ProofTypeBundle: true}, nil)
-	assert.Equal(t, types.ErrCoordinatorParameterInvalidNo, resp.ErrCode)
-	assert.Empty(t, calls)
+	// 257 and 259 would wrap to chunk and batch as a uint8
+	for _, body := range []string{
+		`{"prover_height": 1, "task_types": [3, 9]}`,
+		`{"prover_height": 1, "task_types": [257]}`,
+		`{"prover_height": 1, "task_types": [1, 259]}`,
+		`{"prover_height": 1, "task_types": [-1]}`,
+	} {
+		resp, calls := getTask(t, body, map[message.ProofType]bool{message.ProofTypeChunk: true, message.ProofTypeBundle: true}, nil)
+		assert.Equal(t, types.ErrCoordinatorParameterInvalidNo, resp.ErrCode, body)
+		assert.Empty(t, calls, body)
+	}
 }

@@ -99,22 +99,25 @@ func (ptc *GetTaskController) GetTasks(ctx *gin.Context) {
 		}
 	}
 
-	proofTypes := proofTypes(&getTaskParameter)
-	for _, proofType := range proofTypes {
-		if _, isExist := ptc.proverTasks[proofType]; !isExist {
-			nerr := fmt.Errorf("parameter wrong proof type:%v", proofType)
+	// check the raw values: a conversion to ProofType (uint8) would wrap 257 to a chunk
+	for _, taskType := range getTaskParameter.TaskTypes {
+		if !slices.ContainsFunc(proofTypePriority, func(p message.ProofType) bool { return int(p) == taskType }) {
+			nerr := fmt.Errorf("parameter wrong proof type:%v", taskType)
 			types.RenderFailure(ctx, types.ErrCoordinatorParameterInvalidNo, nerr)
 			return
 		}
 	}
+	proofTypes := proofTypes(&getTaskParameter)
 
 	if err := ptc.incGetTaskAccessCounter(ctx); err != nil {
 		log.Warn("get_task access counter inc failed", "error", err.Error())
 	}
 
 	// The first task found wins. An error for one type does not stop the others: a prover that
-	// holds an assigned task gets an error from every other type.
+	// holds an assigned task gets an error from every other type. The answer is an error only if
+	// every type failed: "empty" lets the coordinator proxy leave a pinned upstream.
 	var firstErr error
+	empty := false
 	for _, proofType := range proofTypes {
 		result, err := ptc.proverTasks[proofType].Assign(ctx, &getTaskParameter)
 		if err != nil {
@@ -127,9 +130,10 @@ func (ptc *GetTaskController) GetTasks(ctx *gin.Context) {
 			types.RenderSuccess(ctx, result)
 			return
 		}
+		empty = true
 	}
 
-	if firstErr != nil {
+	if firstErr != nil && !empty {
 		nerr := fmt.Errorf("return prover task err:%w", firstErr)
 		types.RenderFailure(ctx, types.ErrCoordinatorGetTaskFailure, nerr)
 		return
@@ -147,7 +151,7 @@ var proofTypePriority = []message.ProofType{
 }
 
 // proofTypes returns the proof types the prover asks for (all if none), bundle first, then batch,
-// then chunk. A type outside proofTypePriority comes last, so that GetTasks refuses it.
+// then chunk.
 func proofTypes(para *coordinatorType.GetTaskParameter) []message.ProofType {
 	if len(para.TaskTypes) == 0 {
 		return proofTypePriority
@@ -156,11 +160,6 @@ func proofTypes(para *coordinatorType.GetTaskParameter) []message.ProofType {
 	for _, proofType := range proofTypePriority {
 		if slices.Contains(para.TaskTypes, int(proofType)) {
 			ordered = append(ordered, proofType)
-		}
-	}
-	for _, taskType := range para.TaskTypes {
-		if !slices.Contains(proofTypePriority, message.ProofType(taskType)) {
-			ordered = append(ordered, message.ProofType(taskType))
 		}
 	}
 	return ordered
