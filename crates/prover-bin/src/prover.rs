@@ -215,6 +215,25 @@ impl CircuitConfig {
             .and_then(|release| release.get(&child))
             .or_else(|| self.child_circuit_vks.get(&child))
     }
+
+    /// The VKs that only releases without `vk` hold. Empty if no release holds `vk`.
+    fn other_release_vks(&self, vk: &str) -> Vec<&String> {
+        let holds =
+            |release: &HashMap<ProofType, String>, vk: &str| release.values().any(|v| v == vk);
+        let own: Vec<_> = self.releases.iter().filter(|r| holds(r, vk)).collect();
+        let mut others = Vec::new();
+        if own.is_empty() {
+            return others;
+        }
+        for release in self.releases.iter().filter(|r| !holds(r, vk)) {
+            for other in release.values() {
+                if !own.iter().any(|r| holds(r, other)) && !others.contains(&other) {
+                    others.push(other);
+                }
+            }
+        }
+        others
+    }
 }
 
 pub struct LocalProver {
@@ -503,6 +522,15 @@ impl LocalProver {
             .circuits
             .get(fork_name)
             .ok_or_else(|| eyre::eyre!("coordinator sent unexpected forkname {}", fork_name))?;
+        // Tasks of one release follow those of another (the switch to validium), and a handler
+        // holds about 10 GB of host memory: drop the other releases' handlers before loading.
+        for other in base_config.other_release_vks(vk) {
+            if self.handlers.remove(other).is_some() {
+                println!(
+                    "dropped the handler of vk {other}: it belongs to another release than vk {vk}"
+                );
+            }
+        }
         let url_base = if let Some(url) = base_config.location_data.asset_detours.get(vk) {
             url.clone()
         } else {
@@ -565,6 +593,34 @@ mod tests {
                 .unwrap(),
             "chunk2"
         );
+    }
+
+    #[test]
+    fn other_release_vks_are_those_of_the_other_releases() {
+        let c = config(
+            r#"{
+                "workspace_path": "w",
+                "base_url": "https://example.com/releases/v2/",
+                "releases": [
+                    {"1": "chunk1", "2": "batch1", "3": "bundle1"},
+                    {"1": "chunk2", "2": "batch2", "3": "bundle"},
+                    {"1": "chunk3", "2": "batch3", "3": "bundle"}
+                ]
+            }"#,
+        );
+        let mut others = c.other_release_vks("batch1");
+        others.sort();
+        assert_eq!(others, ["batch2", "batch3", "bundle", "chunk2", "chunk3"]);
+        // a VK that two releases share is never dropped for either of them
+        let mut others = c.other_release_vks("chunk2");
+        others.sort();
+        assert_eq!(others, ["batch1", "batch3", "bundle1", "chunk1", "chunk3"]);
+        // a VK that two releases hold keeps both releases
+        let mut others = c.other_release_vks("bundle");
+        others.sort();
+        assert_eq!(others, ["batch1", "bundle1", "chunk1"]);
+        // no release holds the VK: nothing to drop
+        assert!(c.other_release_vks("unknown").is_empty());
     }
 
     #[test]
