@@ -117,11 +117,10 @@ func TestSequencerKeys(t *testing.T) {
 		assert.Equal(t, []string{"aa", "bb", "cc"}, cfg.Sequencer.Keys())
 	})
 
-	t.Run("env overrides", func(t *testing.T) {
-		t.Setenv("SCROLL_COORDINATOR_SEQUENCER_DECRYPTION_KEYS", "aa,bb")
+	t.Run("legacy env override", func(t *testing.T) {
 		t.Setenv("SCROLL_COORDINATOR_SEQUENCER_DECRYPTION_KEY", "cc")
-		cfg, err := NewConfig(write(t, `{"decryption_keys": ["xx"]}`))
+		cfg, err := NewConfig(write(t, `{"decryption_keys": ["aa"]}`))
 		assert.NoError(t, err)
-		assert.Equal(t, []string{"aa", "bb", "cc"}, cfg.Sequencer.Keys())
+		assert.Equal(t, []string{"aa", "cc"}, cfg.Sequencer.Keys())
 	})
 }

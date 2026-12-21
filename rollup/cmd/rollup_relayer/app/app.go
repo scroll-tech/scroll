@@ -230,7 +230,7 @@ func checkLastRollupBlock(ctx context.Context, cfg *config.Config, genesis *core
 	if genesis.Config.Scroll.L1Config == nil {
 		return fmt.Errorf("the genesis has no scroll.l1Config: the L1 message queue address is unknown")
 	}
-	l1Client, err := ethclient.Dial(cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
+	l1Client, err := ethclient.DialContext(ctx, cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
 	if err != nil {
 		return fmt.Errorf("failed to connect to L1: %w", err)
 	}
@@ -259,7 +259,7 @@ const startupCheckTimeout = 30 * time.Second
 func checkRollupContract(ctx context.Context, cfg *config.Config) error {
 	ctx, cancel := context.WithTimeout(ctx, startupCheckTimeout)
 	defer cancel()
-	l1Client, err := ethclient.Dial(cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
+	l1Client, err := ethclient.DialContext(ctx, cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
 	if err != nil {
 		return fmt.Errorf("failed to connect to L1: %w", err)
 	}

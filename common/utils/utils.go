@@ -157,12 +157,6 @@ func setField(field reflect.Value, value string) error {
 			return err
 		}
 		field.SetBool(boolValue)
-	case reflect.Slice:
-		if field.Type().Elem().Kind() != reflect.String {
-			return fmt.Errorf("unsupported type: %v", field.Type())
-		}
-		// A list of strings is comma-separated: KEY=a,b,c.
-		field.Set(reflect.ValueOf(strings.Split(value, ",")).Convert(field.Type()))
 	default:
 		return fmt.Errorf("unsupported type: %v", field.Kind())
 	}
