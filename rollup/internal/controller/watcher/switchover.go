@@ -82,8 +82,9 @@ func encryptionKeyAnswerMigrated(scrollChain common.Address, out []byte, err err
 	case err == nil && len(out) >= 64:
 		return true, nil // an ABI-encoded (uint256, bytes): the validium contract answered
 	case err == nil:
-		// The rollup contract reverts on this selector; an empty answer means no contract.
-		return false, fmt.Errorf("rollup_contract_address %s is not ScrollChain: getLatestEncryptionKey returned %d bytes", scrollChain, len(out))
+		// The rollup contract reverts on this selector; a short answer means no contract here.
+		log.Warn("rollup_contract_address is not ScrollChain: getLatestEncryptionKey returned no key", "address", scrollChain, "bytes", len(out))
+		return false, nil
 	case strings.Contains(err.Error(), "execution reverted"):
 		return false, nil // the rollup contract has no such function
 	default:

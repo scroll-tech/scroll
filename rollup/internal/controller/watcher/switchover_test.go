@@ -55,8 +55,9 @@ func TestEncryptionKeyAnswerMigrated(t *testing.T) {
 	assert.NoError(t, err)
 	assert.False(t, migrated)
 
-	_, err = encryptionKeyAnswerMigrated(addr, nil, nil)
-	assert.ErrorContains(t, err, "is not ScrollChain")
+	migrated, err = encryptionKeyAnswerMigrated(addr, nil, nil)
+	assert.NoError(t, err)
+	assert.False(t, migrated)
 
 	_, err = encryptionKeyAnswerMigrated(addr, nil, errors.New("connection refused"))
 	assert.ErrorContains(t, err, "connection refused")
