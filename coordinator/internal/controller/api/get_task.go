@@ -3,7 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
-	"math/rand"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
@@ -99,50 +99,69 @@ func (ptc *GetTaskController) GetTasks(ctx *gin.Context) {
 		}
 	}
 
-	proofType := ptc.proofType(&getTaskParameter)
-	proverTask, isExist := ptc.proverTasks[proofType]
-	if !isExist {
-		nerr := fmt.Errorf("parameter wrong proof type:%v", proofType)
-		types.RenderFailure(ctx, types.ErrCoordinatorParameterInvalidNo, nerr)
-		return
+	proofTypes := proofTypes(&getTaskParameter)
+	for _, proofType := range proofTypes {
+		if _, isExist := ptc.proverTasks[proofType]; !isExist {
+			nerr := fmt.Errorf("parameter wrong proof type:%v", proofType)
+			types.RenderFailure(ctx, types.ErrCoordinatorParameterInvalidNo, nerr)
+			return
+		}
 	}
 
 	if err := ptc.incGetTaskAccessCounter(ctx); err != nil {
 		log.Warn("get_task access counter inc failed", "error", err.Error())
 	}
 
-	result, err := proverTask.Assign(ctx, &getTaskParameter)
-	if err != nil {
-		nerr := fmt.Errorf("return prover task err:%w", err)
+	// The first task found wins. An error for one type does not stop the others: a prover that
+	// holds an assigned task gets an error from every other type.
+	var firstErr error
+	for _, proofType := range proofTypes {
+		result, err := ptc.proverTasks[proofType].Assign(ctx, &getTaskParameter)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if result != nil {
+			types.RenderSuccess(ctx, result)
+			return
+		}
+	}
+
+	if firstErr != nil {
+		nerr := fmt.Errorf("return prover task err:%w", firstErr)
 		types.RenderFailure(ctx, types.ErrCoordinatorGetTaskFailure, nerr)
 		return
 	}
 
-	if result == nil {
-		nerr := errors.New("get empty prover task")
-		types.RenderFailure(ctx, types.ErrCoordinatorEmptyProofData, nerr)
-		return
-	}
-
-	types.RenderSuccess(ctx, result)
+	nerr := errors.New("get empty prover task")
+	types.RenderFailure(ctx, types.ErrCoordinatorEmptyProofData, nerr)
 }
 
-func (ptc *GetTaskController) proofType(para *coordinatorType.GetTaskParameter) message.ProofType {
-	var proofTypes []message.ProofType
-	for _, proofType := range para.TaskTypes {
-		proofTypes = append(proofTypes, message.ProofType(proofType))
-	}
+// proofTypePriority orders the proof types closest to finalization first.
+var proofTypePriority = []message.ProofType{
+	message.ProofTypeBundle,
+	message.ProofTypeBatch,
+	message.ProofTypeChunk,
+}
 
-	if len(proofTypes) == 0 {
-		proofTypes = []message.ProofType{
-			message.ProofTypeChunk,
-			message.ProofTypeBatch,
-			message.ProofTypeBundle,
+// proofTypes returns the proof types the prover asks for (all if none), bundle first, then batch,
+// then chunk. A type outside proofTypePriority comes last, so that GetTasks refuses it.
+func proofTypes(para *coordinatorType.GetTaskParameter) []message.ProofType {
+	if len(para.TaskTypes) == 0 {
+		return proofTypePriority
+	}
+	var ordered []message.ProofType
+	for _, proofType := range proofTypePriority {
+		if slices.Contains(para.TaskTypes, int(proofType)) {
+			ordered = append(ordered, proofType)
 		}
 	}
-
-	rand.Shuffle(len(proofTypes), func(i, j int) { //nolint:gosec // load spreading, not security-sensitive
-		proofTypes[i], proofTypes[j] = proofTypes[j], proofTypes[i]
-	})
-	return proofTypes[0]
+	for _, taskType := range para.TaskTypes {
+		if !slices.Contains(proofTypePriority, message.ProofType(taskType)) {
+			ordered = append(ordered, message.ProofType(taskType))
+		}
+	}
+	return ordered
 }
