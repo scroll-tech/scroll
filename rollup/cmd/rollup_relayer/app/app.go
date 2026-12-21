@@ -138,7 +138,7 @@ func action(ctx *cli.Context) error {
 		batchProposer.SetKeyRotations(rotations)
 		bundleProposer.SetKeyRotations(rotations)
 	} else {
-		if err = checkRollupContract(subCtx, cfg, genesis); err != nil {
+		if err = checkRollupContract(subCtx, cfg); err != nil {
 			log.Crit("rollup mode cannot start", "error", err)
 		}
 	}
@@ -225,6 +225,8 @@ func Run() {
 // checkLastRollupBlock checks block last before the rollup-mode relayer stops at it: the L1 queue
 // is paused, L2 includes every queued message at or before it, and no chunk extends past it.
 func checkLastRollupBlock(ctx context.Context, cfg *config.Config, genesis *core.Genesis, db *gorm.DB, l2client *rpc.Client, last uint64) error {
+	ctx, cancel := context.WithTimeout(ctx, startupCheckTimeout)
+	defer cancel()
 	if genesis.Config.Scroll.L1Config == nil {
 		return fmt.Errorf("the genesis has no scroll.l1Config: the L1 message queue address is unknown")
 	}
@@ -247,19 +249,22 @@ func checkLastRollupBlock(ctx context.Context, cfg *config.Config, genesis *core
 	return nil
 }
 
+// startupCheckTimeout bounds each startup check: the RPC client has no HTTP timeout, and the
+// startup context has no deadline.
+const startupCheckTimeout = 30 * time.Second
+
 // checkRollupContract refuses rollup mode once the L1 contract is the validium contract, for
-// example a rollup-mode restart after operation 2 by mistake.
-func checkRollupContract(ctx context.Context, cfg *config.Config, genesis *core.Genesis) error {
-	if genesis.Config.Scroll.L1Config == nil {
-		log.Warn("The genesis has no scroll.l1Config: skipping the rollup contract check")
-		return nil
-	}
+// example a rollup-mode restart after operation 2 by mistake. It checks the address that the
+// relayer sends commits to.
+func checkRollupContract(ctx context.Context, cfg *config.Config) error {
+	ctx, cancel := context.WithTimeout(ctx, startupCheckTimeout)
+	defer cancel()
 	l1Client, err := ethclient.Dial(cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
 	if err != nil {
 		return fmt.Errorf("failed to connect to L1: %w", err)
 	}
 	defer l1Client.Close()
-	migrated, err := watcher.RollupContractMigrated(ctx, l1Client, genesis.Config.Scroll.L1Config.ScrollChainAddress)
+	migrated, err := watcher.RollupContractMigrated(ctx, l1Client, cfg.L2Config.RelayerConfig.RollupContractAddress)
 	if err != nil {
 		return err
 	}

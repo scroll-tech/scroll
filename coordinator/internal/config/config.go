@@ -55,6 +55,17 @@ type Sequencer struct {
 	// DecryptionKeys are the sequencer's private keys (hex). In validium mode every key that l2geth
 	// has synced (scroll_getEncryptionKeys) needs its private key here.
 	DecryptionKeys []string `json:"decryption_keys"`
+	// DecryptionKey is the single-key field of earlier versions. It is still read, as one more key.
+	DecryptionKey string `json:"decryption_key"`
+}
+
+// Keys returns every configured private key: decryption_keys, then the legacy decryption_key.
+func (s *Sequencer) Keys() []string {
+	keys := append([]string{}, s.DecryptionKeys...)
+	if s.DecryptionKey != "" {
+		keys = append(keys, s.DecryptionKey)
+	}
+	return keys
 }
 
 // Config load configuration items.

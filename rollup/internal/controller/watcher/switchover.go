@@ -74,11 +74,16 @@ var (
 // run then: its commits would revert, and its rollup-encoded batches would block validium mode.
 func RollupContractMigrated(ctx context.Context, l1 *ethclient.Client, scrollChain common.Address) (bool, error) {
 	out, err := l1.CallContract(ctx, ethereum.CallMsg{To: &scrollChain, Data: selectorGetLatestEncryptionKey}, nil)
+	return encryptionKeyAnswerMigrated(scrollChain, out, err)
+}
+
+func encryptionKeyAnswerMigrated(scrollChain common.Address, out []byte, err error) (bool, error) {
 	switch {
 	case err == nil && len(out) >= 64:
 		return true, nil // an ABI-encoded (uint256, bytes): the validium contract answered
 	case err == nil:
-		return false, nil // no code at the address, or no answer: not the validium contract
+		// The rollup contract reverts on this selector; an empty answer means no contract.
+		return false, fmt.Errorf("rollup_contract_address %s is not ScrollChain: getLatestEncryptionKey returned %d bytes", scrollChain, len(out))
 	case strings.Contains(err.Error(), "execution reverted"):
 		return false, nil // the rollup contract has no such function
 	default:

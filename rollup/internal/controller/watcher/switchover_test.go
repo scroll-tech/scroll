@@ -1,8 +1,10 @@
 package watcher
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/scroll-tech/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
 
 	"scroll-tech/common/types"
@@ -40,4 +42,22 @@ func TestRollupBatchCommitted(t *testing.T) {
 	assert.NoError(t, rollupBatchCommitted(&orm.Batch{Index: 5, BatchHeader: make([]byte, utils.ValidiumBatchHeaderSize)}))
 	err := rollupBatchCommitted(&orm.Batch{Index: 5, BatchHeader: make([]byte, 73), RollupStatus: int16(types.RollupPending)})
 	assert.ErrorContains(t, err, "batch 5 was proposed in rollup mode")
+}
+
+func TestEncryptionKeyAnswerMigrated(t *testing.T) {
+	addr := common.HexToAddress("0x1")
+
+	migrated, err := encryptionKeyAnswerMigrated(addr, make([]byte, 96), nil)
+	assert.NoError(t, err)
+	assert.True(t, migrated)
+
+	migrated, err = encryptionKeyAnswerMigrated(addr, nil, errors.New("execution reverted"))
+	assert.NoError(t, err)
+	assert.False(t, migrated)
+
+	_, err = encryptionKeyAnswerMigrated(addr, nil, nil)
+	assert.ErrorContains(t, err, "is not ScrollChain")
+
+	_, err = encryptionKeyAnswerMigrated(addr, nil, errors.New("connection refused"))
+	assert.ErrorContains(t, err, "connection refused")
 }

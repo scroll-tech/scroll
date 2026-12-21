@@ -42,7 +42,7 @@ func newDecryptionKeys(cfg *config.Config) (*decryptionKeys, error) {
 		return nil, errors.New("validium mode needs sequencer decryption keys")
 	}
 	private := map[string][]byte{}
-	for i, key := range cfg.Sequencer.DecryptionKeys {
+	for i, key := range cfg.Sequencer.Keys() {
 		raw, err := hex.DecodeString(strings.TrimPrefix(key, "0x"))
 		if err != nil {
 			return nil, fmt.Errorf("decryption key %d: hex: %w", i, err)
