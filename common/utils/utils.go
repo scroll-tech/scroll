@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modern-go/reflect2"
 	"github.com/scroll-tech/go-ethereum/core"
 	"github.com/scroll-tech/go-ethereum/log"
 )
@@ -58,11 +57,6 @@ func Loop(ctx context.Context, period time.Duration, f func()) {
 	}
 }
 
-// IsNil Check if the interface is empty.
-func IsNil(i interface{}) bool {
-	return i == nil || reflect2.IsNil(i)
-}
-
 // RandomURL return a random port endpoint.
 func RandomURL() string {
 	id, _ := rand.Int(rand.Reader, big.NewInt(5000-1))
@@ -86,7 +80,7 @@ func ReadGenesis(genesisPath string) (*core.Genesis, error) {
 // OverrideConfigWithEnv recursively overrides config values with environment variables
 func OverrideConfigWithEnv(cfg interface{}, prefix string) error {
 	v := reflect.ValueOf(cfg)
-	if v.Kind() != reflect.Ptr || v.IsNil() {
+	if v.Kind() != reflect.Pointer || v.IsNil() {
 		return nil
 	}
 	v = v.Elem()
@@ -108,7 +102,7 @@ func OverrideConfigWithEnv(cfg interface{}, prefix string) error {
 		envKey := prefix + "_" + strings.ToUpper(tag)
 
 		switch fieldValue.Kind() {
-		case reflect.Ptr:
+		case reflect.Pointer:
 			if !fieldValue.IsNil() {
 				err := OverrideConfigWithEnv(fieldValue.Interface(), envKey)
 				if err != nil {

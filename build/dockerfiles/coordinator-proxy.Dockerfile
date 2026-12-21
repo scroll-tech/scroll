@@ -1,5 +1,5 @@
 # Download Go dependencies
-FROM scrolltech/go-rust-builder:go-1.22.12-rust-nightly-2025-02-14 as base
+FROM scrolltech/go-rust-builder:go-1.26.10-rust-nightly-2025-11-20-ubuntu-24.04 as base
 WORKDIR /src
 COPY go.work* ./
 COPY ./rollup/go.* ./rollup/
@@ -17,7 +17,7 @@ COPY . .
 RUN cd ./coordinator && CGO_LDFLAGS="-Wl,--no-as-needed -ldl" make coordinator_proxy && mv ./build/bin/coordinator_proxy /bin/coordinator_proxy
 
 # Pull coordinator proxy into a second stage deploy ubuntu container
-FROM ubuntu:20.04
+FROM ubuntu:24.04
 ENV CGO_LDFLAGS="-Wl,--no-as-needed -ldl"
 RUN apt update && apt install vim netcat-openbsd net-tools curl jq -y
 COPY --from=builder /bin/coordinator_proxy /bin/
