@@ -111,8 +111,8 @@ func TestGetTasksEmpty(t *testing.T) {
 
 func TestGetTasksErrorDoesNotHideTaskOfAnotherType(t *testing.T) {
 	// a prover that holds an assigned chunk task gets an error from the bundle and batch tasks
-	bundleErr := errors.New("bundle: prover is already assigned a task")
-	batchErr := errors.New("batch: prover is already assigned a task")
+	bundleErr := errors.New("prover is already assigned a task")
+	batchErr := errors.New("prover is already assigned a dropped batch")
 	errs := map[message.ProofType]error{message.ProofTypeBundle: bundleErr, message.ProofTypeBatch: batchErr}
 	all := `{"prover_height": 1, "task_types": [1, 2, 3]}`
 	resp, _ := getTask(t, all, map[message.ProofType]bool{message.ProofTypeChunk: true}, errs)
@@ -124,11 +124,15 @@ func TestGetTasksErrorDoesNotHideTaskOfAnotherType(t *testing.T) {
 	assert.Equal(t, types.ErrCoordinatorEmptyProofData, resp.ErrCode)
 	assert.Len(t, calls, 3)
 
-	// every type failed: the first error is the answer
-	errs[message.ProofTypeChunk] = errors.New("chunk: internal failure")
+	// every type failed: every error, each with its type, in priority order
+	chunkErr := errors.New("internal failure")
+	errs[message.ProofTypeChunk] = chunkErr
 	resp, _ = getTask(t, all, nil, errs)
 	assert.Equal(t, types.ErrCoordinatorGetTaskFailure, resp.ErrCode)
-	assert.Contains(t, resp.ErrMsg, bundleErr.Error())
+	bundleAt := strings.Index(resp.ErrMsg, message.ProofTypeBundle.String()+": "+bundleErr.Error())
+	batchAt := strings.Index(resp.ErrMsg, message.ProofTypeBatch.String()+": "+batchErr.Error())
+	chunkAt := strings.Index(resp.ErrMsg, message.ProofTypeChunk.String()+": "+chunkErr.Error())
+	assert.True(t, bundleAt >= 0 && batchAt > bundleAt && chunkAt > batchAt, "error message: %q", resp.ErrMsg)
 }
 
 func TestGetTasksRefusesUnknownType(t *testing.T) {
