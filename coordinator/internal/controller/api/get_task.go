@@ -117,12 +117,14 @@ func (ptc *GetTaskController) GetTasks(ctx *gin.Context) {
 	// holds an assigned task gets an error from every other type. The answer is an error only if
 	// every type failed: "empty" lets the coordinator proxy leave a pinned upstream.
 	var errs []error
+	var errTypes []message.ProofType
 	empty := false
 	for _, proofType := range proofTypes {
 		result, err := ptc.proverTasks[proofType].Assign(ctx, &getTaskParameter)
 		if err != nil {
 			log.Debug("get task failed for a proof type", "type", proofType.String(), "err", err)
-			errs = append(errs, fmt.Errorf("%s: %w", proofType.String(), err))
+			errs = append(errs, err)
+			errTypes = append(errTypes, proofType)
 			continue
 		}
 		if result != nil {
@@ -133,7 +135,15 @@ func (ptc *GetTaskController) GetTasks(ctx *gin.Context) {
 	}
 
 	if len(errs) > 0 && !empty {
-		nerr := fmt.Errorf("return prover task err:%w", errors.Join(errs...))
+		err := errs[0]
+		if len(errs) > 1 {
+			labeled := make([]error, len(errs))
+			for i := range errs {
+				labeled[i] = fmt.Errorf("%s: %w", errTypes[i].String(), errs[i])
+			}
+			err = errors.Join(labeled...)
+		}
+		nerr := fmt.Errorf("return prover task err:%w", err)
 		types.RenderFailure(ctx, types.ErrCoordinatorGetTaskFailure, nerr)
 		return
 	}

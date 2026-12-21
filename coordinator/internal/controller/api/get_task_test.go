@@ -135,6 +135,13 @@ func TestGetTasksErrorDoesNotHideTaskOfAnotherType(t *testing.T) {
 	assert.True(t, bundleAt >= 0 && batchAt > bundleAt && chunkAt > batchAt, "error message: %q", resp.ErrMsg)
 }
 
+func TestGetTasksSingleTypeErrorIsUnlabeled(t *testing.T) {
+	blocked := errors.New("check prover task parameter failed, error:public key is blocked")
+	resp, _ := getTask(t, `{"prover_height": 1, "task_types": [2]}`, nil, map[message.ProofType]error{message.ProofTypeBatch: blocked})
+	assert.Equal(t, types.ErrCoordinatorGetTaskFailure, resp.ErrCode)
+	assert.Equal(t, "return prover task err:"+blocked.Error(), resp.ErrMsg)
+}
+
 func TestGetTasksRefusesUnknownType(t *testing.T) {
 	// 257 and 259 would wrap to chunk and batch as a uint8
 	for _, body := range []string{
