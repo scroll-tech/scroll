@@ -62,3 +62,17 @@ func TestEncryptionKeyAnswerMigrated(t *testing.T) {
 	_, err = encryptionKeyAnswerMigrated(addr, nil, errors.New("connection refused"))
 	assert.ErrorContains(t, err, "connection refused")
 }
+
+func TestLastRollupCut(t *testing.T) {
+	batch := &orm.Batch{Index: 7, EndChunkIndex: 20}
+	chunk := &orm.Chunk{Index: 20, EndBlockNumber: 100}
+	bundle := &orm.Bundle{Index: 3, EndBatchIndex: 7}
+
+	assert.NoError(t, lastRollupCut(batch, chunk, bundle, 100))
+	assert.ErrorContains(t, lastRollupCut(batch, chunk, bundle, 0), "set last_rollup_block")
+	assert.ErrorContains(t, lastRollupCut(batch, nil, bundle, 100), "not in the database")
+	assert.ErrorContains(t, lastRollupCut(batch, chunk, bundle, 101), "before last_rollup_block")
+	assert.ErrorContains(t, lastRollupCut(batch, chunk, bundle, 99), "after last_rollup_block")
+	assert.ErrorContains(t, lastRollupCut(batch, chunk, nil, 100), "is not in a bundle")
+	assert.ErrorContains(t, lastRollupCut(batch, chunk, &orm.Bundle{Index: 3, EndBatchIndex: 8}, 100), "not at the last rollup batch")
+}

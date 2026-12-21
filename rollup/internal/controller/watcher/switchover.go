@@ -48,6 +48,64 @@ func rollupBatchCommitted(batch *orm.Batch) error {
 	return fmt.Errorf("batch %d was proposed in rollup mode and is not committed (rollup status %d): run the relayer in rollup mode until L1 finalizes every batch through X", batch.Index, batch.RollupStatus)
 }
 
+// CheckLastRollupCut checks that rollup mode closed its work at X (last) before validium mode
+// starts: the last rollup batch ends exactly at block X and is the last batch of a bundle. X is
+// required once the database holds a rollup batch after its first batch (genesis). It logs the last rollup and the
+// first validium chunk, batch and bundle.
+func CheckLastRollupCut(ctx context.Context, db *gorm.DB, last uint64) error {
+	batch, err := orm.NewBatch(db).GetLastRollupBatch(ctx)
+	if err != nil {
+		return err
+	}
+	if batch == nil {
+		if last != 0 {
+			return fmt.Errorf("last_rollup_block is %d, but the database holds no rollup batch after its first batch", last)
+		}
+		log.Info("The database holds no rollup batch after its first batch: validium mode needs no last_rollup_block")
+		return nil
+	}
+	chunk, err := orm.NewChunk(db).GetChunkByIndex(ctx, batch.EndChunkIndex)
+	if err != nil {
+		return err
+	}
+	var bundle *orm.Bundle
+	if batch.BundleHash != "" {
+		if bundle, err = orm.NewBundle(db).GetBundleByHash(ctx, batch.BundleHash); err != nil {
+			return err
+		}
+	}
+	if err = lastRollupCut(batch, chunk, bundle, last); err != nil {
+		return err
+	}
+	log.Info("Validium mode starts after the last rollup block", "last_rollup_block", last,
+		"last_rollup_chunk", chunk.Index, "last_rollup_batch", batch.Index, "last_rollup_bundle", bundle.Index,
+		"first_validium_chunk", chunk.Index+1, "first_validium_batch", batch.Index+1, "first_validium_bundle", bundle.Index+1)
+	return nil
+}
+
+// lastRollupCut checks the last rollup batch, its end chunk and its bundle (nil if none) against X.
+func lastRollupCut(batch *orm.Batch, chunk *orm.Chunk, bundle *orm.Bundle, last uint64) error {
+	if last == 0 {
+		return fmt.Errorf("the database holds rollup batches up to batch %d: set last_rollup_block to X, the block where rollup mode stopped", batch.Index)
+	}
+	if chunk == nil {
+		return fmt.Errorf("the end chunk %d of the last rollup batch %d is not in the database", batch.EndChunkIndex, batch.Index)
+	}
+	if chunk.EndBlockNumber < last {
+		return fmt.Errorf("the last rollup batch %d ends at block %d, before last_rollup_block %d: run the relayer in rollup mode until it closes the batch and bundle at X", batch.Index, chunk.EndBlockNumber, last)
+	}
+	if chunk.EndBlockNumber > last {
+		return fmt.Errorf("the last rollup batch %d ends at block %d, after last_rollup_block %d: last_rollup_block is not the X that rollup mode stopped at", batch.Index, chunk.EndBlockNumber, last)
+	}
+	if bundle == nil {
+		return fmt.Errorf("the last rollup batch %d, which ends at last_rollup_block %d, is not in a bundle: run the relayer in rollup mode until it closes the bundle at X", batch.Index, last)
+	}
+	if bundle.EndBatchIndex != batch.Index {
+		return fmt.Errorf("bundle %d ends at batch %d, not at the last rollup batch %d", bundle.Index, bundle.EndBatchIndex, batch.Index)
+	}
+	return nil
+}
+
 // cutAtBlock returns the number of leading items that end at or before block last, and whether the
 // last of them ends exactly at last. endBlock returns the end block of item i; items are in order.
 func cutAtBlock(n int, last uint64, endBlock func(i int) uint64) (cut int, reachesLast bool) {

@@ -123,8 +123,8 @@ func action(ctx *cli.Context) error {
 	bundleProposer := watcher.NewBundleProposer(subCtx, cfg.L2Config.BundleProposerConfig, minCodecVersion, genesis.Config, db, registry)
 
 	if cfg.L2Config.RelayerConfig.ValidiumMode {
-		if cfg.L2Config.LastRollupBlock != 0 {
-			log.Warn("last_rollup_block applies only in rollup mode: ignored in validium mode, remove it", "last_rollup_block", cfg.L2Config.LastRollupBlock)
+		if err = watcher.CheckLastRollupCut(subCtx, db, cfg.L2Config.LastRollupBlock); err != nil {
+			log.Crit("validium mode cannot start", "error", err)
 		}
 		if err = watcher.CheckRollupBatchesCommitted(subCtx, db); err != nil {
 			log.Crit("validium mode cannot start", "error", err)

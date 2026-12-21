@@ -400,6 +400,46 @@ func TestGetOldestUncommittedBatch(t *testing.T) {
 	}
 }
 
+func TestGetLastRollupBatchAndBundleByHash(t *testing.T) {
+	sqlDB, err := db.DB()
+	assert.NoError(t, err)
+	assert.NoError(t, migrate.ResetDB(sqlDB))
+	ctx := context.Background()
+
+	batch0, err := batchOrm.InsertBatch(ctx, &encoding.Batch{Index: 0, Chunks: []*encoding.Chunk{{Blocks: []*encoding.Block{block1}}}}, encoding.CodecV4, utils.BatchMetrics{})
+	assert.NoError(t, err)
+
+	none, err := batchOrm.GetLastRollupBatch(ctx)
+	assert.NoError(t, err)
+	assert.Nil(t, none, "the first batch does not count")
+
+	batch1, err := batchOrm.InsertBatch(ctx, &encoding.Batch{Index: 1, ParentBatchHash: common.HexToHash(batch0.Hash), Chunks: []*encoding.Chunk{{Blocks: []*encoding.Block{block2}}}}, encoding.CodecV4, utils.BatchMetrics{})
+	assert.NoError(t, err)
+	batch2, err := batchOrm.InsertBatch(ctx, &encoding.Batch{Index: 2, ParentBatchHash: common.HexToHash(batch1.Hash), Chunks: []*encoding.Chunk{{Blocks: []*encoding.Block{block2}}}}, encoding.CodecV4, utils.BatchMetrics{})
+	assert.NoError(t, err)
+	// Batch 2 becomes a validium batch: a header of the validium size.
+	assert.NoError(t, db.Model(&Batch{}).Where("hash = ?", batch2.Hash).Update("batch_header", make([]byte, utils.ValidiumBatchHeaderSize)).Error)
+
+	last, err := batchOrm.GetLastRollupBatch(ctx)
+	assert.NoError(t, err)
+	if assert.NotNil(t, last) {
+		assert.Equal(t, uint64(1), last.Index)
+	}
+
+	missing, err := bundleOrm.GetBundleByHash(ctx, "0x01")
+	assert.NoError(t, err)
+	assert.Nil(t, missing)
+
+	bundle, err := bundleOrm.InsertBundle(ctx, []*Batch{batch1}, encoding.CodecV4)
+	assert.NoError(t, err)
+	found, err := bundleOrm.GetBundleByHash(ctx, bundle.Hash)
+	assert.NoError(t, err)
+	if assert.NotNil(t, found) {
+		assert.Equal(t, bundle.Index, found.Index)
+		assert.Equal(t, uint64(1), found.EndBatchIndex)
+	}
+}
+
 func TestBundleOrm(t *testing.T) {
 	sqlDB, err := db.DB()
 	assert.NoError(t, err)
