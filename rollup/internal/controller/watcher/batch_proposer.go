@@ -315,6 +315,8 @@ func (p *BatchProposer) proposeBatch() error {
 		dbChunks = dbChunks[:cut]
 		if reached {
 			maxChunksThisBatch = len(dbChunks) // propose now: this batch ends at the last rollup block
+			log.Info("Proposing a batch that ends at the last rollup block", "last_rollup_block", p.lastRollupBlock,
+				"start chunk index", dbChunks[0].Index, "end chunk index", dbChunks[len(dbChunks)-1].Index)
 		}
 	}
 
@@ -325,8 +327,11 @@ func (p *BatchProposer) proposeBatch() error {
 		}
 		cut := keyCut(len(dbChunks), boundaries, func(i int) (uint64, uint64) { return chunkConsumed(dbChunks[i]) })
 		if cut < len(dbChunks) {
+			next := dbChunks[cut].Index
 			dbChunks = dbChunks[:cut]
 			maxChunksThisBatch = len(dbChunks) // propose now: the next chunk uses another key
+			log.Info("Proposing a batch before a key rotation: the next chunk uses another key",
+				"start chunk index", dbChunks[0].Index, "end chunk index", dbChunks[len(dbChunks)-1].Index, "next chunk index", next)
 		}
 	}
 

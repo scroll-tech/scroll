@@ -14,6 +14,10 @@ import (
 	"github.com/scroll-tech/go-ethereum/ethclient"
 	"github.com/scroll-tech/go-ethereum/log"
 	"github.com/scroll-tech/go-ethereum/rpc"
+	"gorm.io/gorm"
+
+	"scroll-tech/rollup/internal/orm"
+	"scroll-tech/rollup/internal/utils"
 )
 
 // The rollup-to-validium switchover without downtime.
@@ -25,6 +29,24 @@ import (
 // upgrade, at any time), the relayer restarts in validium mode on the same database and proposes
 // from X+1. It waits until l2geth reports the first encryption key, so it never commits a
 // validium batch before the upgrade is final on L1.
+
+// CheckRollupBatchesCommitted fails if a batch proposed in rollup mode is not committed yet. The
+// validium relayer cannot commit a rollup header, and it commits the oldest batch first, so that
+// batch would block every later one.
+func CheckRollupBatchesCommitted(ctx context.Context, db *gorm.DB) error {
+	batch, err := orm.NewBatch(db).GetOldestUncommittedBatch(ctx)
+	if err != nil {
+		return err
+	}
+	return rollupBatchCommitted(batch)
+}
+
+func rollupBatchCommitted(batch *orm.Batch) error {
+	if batch == nil || len(batch.BatchHeader) == utils.ValidiumBatchHeaderSize {
+		return nil
+	}
+	return fmt.Errorf("batch %d was proposed in rollup mode and is not committed (rollup status %d): run the relayer in rollup mode until L1 finalizes every batch through X", batch.Index, batch.RollupStatus)
+}
 
 // cutAtBlock returns the number of leading items that end at or before block last, and whether the
 // last of them ends exactly at last. endBlock returns the end block of item i; items are in order.

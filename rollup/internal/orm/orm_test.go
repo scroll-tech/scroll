@@ -361,6 +361,45 @@ func TestBatchOrm(t *testing.T) {
 	}
 }
 
+func TestGetOldestUncommittedBatch(t *testing.T) {
+	sqlDB, err := db.DB()
+	assert.NoError(t, err)
+	assert.NoError(t, migrate.ResetDB(sqlDB))
+	ctx := context.Background()
+
+	none, err := batchOrm.GetOldestUncommittedBatch(ctx)
+	assert.NoError(t, err)
+	assert.Nil(t, none)
+
+	batch0, err := batchOrm.InsertBatch(ctx, &encoding.Batch{Index: 0, Chunks: []*encoding.Chunk{{Blocks: []*encoding.Block{block1}}}}, encoding.CodecV4, utils.BatchMetrics{})
+	assert.NoError(t, err)
+	batch1, err := batchOrm.InsertBatch(ctx, &encoding.Batch{Index: 1, Chunks: []*encoding.Chunk{{Blocks: []*encoding.Block{block2}}}}, encoding.CodecV4, utils.BatchMetrics{})
+	assert.NoError(t, err)
+
+	for _, step := range []struct {
+		hash   string
+		status types.RollupStatus
+		oldest *Batch
+	}{
+		{"", types.RollupPending, batch0},
+		{batch0.Hash, types.RollupCommitting, batch0},
+		{batch0.Hash, types.RollupCommitted, batch1},
+		{batch1.Hash, types.RollupCommitFailed, batch1},
+		{batch1.Hash, types.RollupFinalized, nil},
+	} {
+		if step.hash != "" {
+			assert.NoError(t, batchOrm.UpdateRollupStatus(ctx, step.hash, step.status))
+		}
+		oldest, err := batchOrm.GetOldestUncommittedBatch(ctx)
+		assert.NoError(t, err)
+		if step.oldest == nil {
+			assert.Nil(t, oldest, step.status)
+		} else if assert.NotNil(t, oldest, step.status) {
+			assert.Equal(t, step.oldest.Index, oldest.Index, step.status)
+		}
+	}
+}
+
 func TestBundleOrm(t *testing.T) {
 	sqlDB, err := db.DB()
 	assert.NoError(t, err)

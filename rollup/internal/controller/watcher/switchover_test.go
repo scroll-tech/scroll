@@ -4,6 +4,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"scroll-tech/common/types"
+
+	"scroll-tech/rollup/internal/orm"
+	"scroll-tech/rollup/internal/utils"
 )
 
 func TestCutAtBlock(t *testing.T) {
@@ -28,4 +33,11 @@ func TestCutAtBlock(t *testing.T) {
 	check(0, false, 5, 10, 20)
 	// nothing to cut
 	check(0, false, 5)
+}
+
+func TestRollupBatchCommitted(t *testing.T) {
+	assert.NoError(t, rollupBatchCommitted(nil))
+	assert.NoError(t, rollupBatchCommitted(&orm.Batch{Index: 5, BatchHeader: make([]byte, utils.ValidiumBatchHeaderSize)}))
+	err := rollupBatchCommitted(&orm.Batch{Index: 5, BatchHeader: make([]byte, 73), RollupStatus: int16(types.RollupPending)})
+	assert.ErrorContains(t, err, "batch 5 was proposed in rollup mode")
 }

@@ -214,6 +214,8 @@ func (p *BundleProposer) proposeBundle() error {
 		batches = batches[:cut]
 		if reached {
 			maxBatchesThisBundle = uint64(cut) // propose now: this bundle ends at the last rollup block
+			log.Info("Proposing a bundle that ends at the last rollup block", "last_rollup_block", p.lastRollupBlock,
+				"start batch index", batches[0].Index, "end batch index", batches[len(batches)-1].Index)
 		}
 	}
 
@@ -234,8 +236,11 @@ func (p *BundleProposer) proposeBundle() error {
 			return spanErr
 		}
 		if cut < len(batches) {
+			next := batches[cut].Index
 			batches = batches[:cut]
 			maxBatchesThisBundle = uint64(cut) // propose now: the next batch uses another key
+			log.Info("Proposing a bundle before a key rotation: the next batch uses another key",
+				"start batch index", batches[0].Index, "end batch index", batches[len(batches)-1].Index, "next batch index", next)
 		}
 	}
 

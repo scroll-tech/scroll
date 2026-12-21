@@ -124,7 +124,10 @@ func action(ctx *cli.Context) error {
 
 	if cfg.L2Config.RelayerConfig.ValidiumMode {
 		if cfg.L2Config.LastRollupBlock != 0 {
-			log.Crit("last_rollup_block applies only in rollup mode: remove it for validium mode", "last_rollup_block", cfg.L2Config.LastRollupBlock)
+			log.Warn("last_rollup_block applies only in rollup mode: ignored in validium mode, remove it", "last_rollup_block", cfg.L2Config.LastRollupBlock)
+		}
+		if err = watcher.CheckRollupBatchesCommitted(subCtx, db); err != nil {
+			log.Crit("validium mode cannot start", "error", err)
 		}
 		rotations := watcher.NewKeyRotations(l2client)
 		// Commit no validium batch before the contract upgrade is final on L1.

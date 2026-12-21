@@ -3,6 +3,7 @@ package watcher
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/scroll-tech/da-codec/encoding"
 	"github.com/scroll-tech/go-ethereum/common/hexutil"
@@ -32,7 +33,12 @@ type encryptionKeyEntry struct {
 	MsgIndex hexutil.Uint64 `json:"msgIndex"`
 }
 
+// keysTimeout bounds each scroll_getEncryptionKeys call: the RPC client has no HTTP timeout.
+const keysTimeout = 10 * time.Second
+
 func (k *KeyRotations) keys(ctx context.Context) ([]encryptionKeyEntry, error) {
+	ctx, cancel := context.WithTimeout(ctx, keysTimeout)
+	defer cancel()
 	var keys []encryptionKeyEntry
 	if err := k.client.CallContext(ctx, &keys, "scroll_getEncryptionKeys"); err != nil {
 		return nil, fmt.Errorf("scroll_getEncryptionKeys: %w", err)
