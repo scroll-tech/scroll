@@ -142,6 +142,16 @@ func TestGetTasksSingleTypeErrorIsUnlabeled(t *testing.T) {
 	assert.Equal(t, "return prover task err:"+blocked.Error(), resp.ErrMsg)
 }
 
+func TestGetTasksStopsAtInternalFailure(t *testing.T) {
+	// the bundle preparation failed after its reservation: the poll reserves nothing else
+	errs := map[message.ProofType]error{message.ProofTypeBundle: provertask.ErrCoordinatorInternalFailure}
+	every := map[message.ProofType]bool{message.ProofTypeBatch: true, message.ProofTypeChunk: true}
+	resp, calls := getTask(t, `{"prover_height": 1, "task_types": [1, 2, 3]}`, every, errs)
+	assert.Equal(t, types.ErrCoordinatorGetTaskFailure, resp.ErrCode)
+	assert.Equal(t, "return prover task err:"+provertask.ErrCoordinatorInternalFailure.Error(), resp.ErrMsg)
+	assert.Equal(t, []message.ProofType{message.ProofTypeBundle}, calls)
+}
+
 func TestGetTasksRefusesUnknownType(t *testing.T) {
 	// 257 and 259 would wrap to chunk and batch as a uint8
 	for _, body := range []string{

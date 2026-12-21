@@ -121,6 +121,12 @@ func (ptc *GetTaskController) GetTasks(ctx *gin.Context) {
 	empty := false
 	for _, proofType := range proofTypes {
 		result, err := ptc.proverTasks[proofType].Assign(ctx, &getTaskParameter)
+		if errors.Is(err, provertask.ErrCoordinatorInternalFailure) {
+			// a failed preparation already spent an attempt: no other queue in the same poll
+			nerr := fmt.Errorf("return prover task err:%w", err)
+			types.RenderFailure(ctx, types.ErrCoordinatorGetTaskFailure, nerr)
+			return
+		}
 		if err != nil {
 			log.Debug("get task failed for a proof type", "type", proofType.String(), "err", err)
 			errs = append(errs, err)
