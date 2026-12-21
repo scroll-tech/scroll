@@ -35,6 +35,6 @@
     "login_expire_duration_sec": 3600
   },
   "sequencer": {
-    "decryption_key": "not needed for non-validium"
+    "decryption_keys": []
   }
 }

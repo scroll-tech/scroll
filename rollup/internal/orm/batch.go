@@ -271,6 +271,45 @@ func (o *Batch) GetFailedAndPendingBatches(ctx context.Context, limit int) ([]*B
 	return batches, nil
 }
 
+// GetOldestUncommittedBatch returns the uncommitted batch (pending, committing or commit failed)
+// with the lowest index, or nil if every batch is committed.
+func (o *Batch) GetOldestUncommittedBatch(ctx context.Context) (*Batch, error) {
+	db := o.db.WithContext(ctx)
+	db = db.Model(&Batch{})
+	db = db.Where("rollup_status IN ?", []types.RollupStatus{types.RollupPending, types.RollupCommitting, types.RollupCommitFailed})
+	db = db.Order("index ASC")
+
+	var batch Batch
+	if err := db.First(&batch).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("Batch.GetOldestUncommittedBatch error: %w", err)
+	}
+	return &batch, nil
+}
+
+// GetLastRollupBatch returns the rollup batch (a header that is not a validium header) with the
+// highest index, or nil if there is none. It skips the first batch in the table: the base that the
+// relayer starts from (the genesis batch, or an imported batch), which has a rollup header in every
+// mode.
+func (o *Batch) GetLastRollupBatch(ctx context.Context) (*Batch, error) {
+	db := o.db.WithContext(ctx)
+	db = db.Model(&Batch{})
+	db = db.Where("index > (SELECT MIN(index) FROM batch WHERE deleted_at IS NULL)")
+	db = db.Where("COALESCE(octet_length(batch_header), 0) <> ?", rutils.ValidiumBatchHeaderSize)
+	db = db.Order("index DESC")
+
+	var batch Batch
+	if err := db.First(&batch).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("Batch.GetLastRollupBatch error: %w", err)
+	}
+	return &batch, nil
+}
+
 // GetBatchByIndex retrieves the batch by the given index.
 func (o *Batch) GetBatchByIndex(ctx context.Context, index uint64) (*Batch, error) {
 	db := o.db.WithContext(ctx)

@@ -44,7 +44,7 @@ func TestConfig(t *testing.T) {
 			"login_expire_duration_sec": 3600
   		},
     	"sequencer": {
-     		"decryption_key": "sequencer decryption key"
+     		"decryption_keys": ["sequencer decryption key"]
      	}
 	}`
 
@@ -95,5 +95,32 @@ func TestConfig(t *testing.T) {
 
 		_, err = NewConfig(tmpFile.Name())
 		assert.Error(t, err)
+	})
+}
+
+func TestSequencerKeys(t *testing.T) {
+	write := func(t *testing.T, sequencer string) string {
+		path := t.TempDir() + "/config.json"
+		assert.NoError(t, os.WriteFile(path, []byte(`{"sequencer": `+sequencer+`}`), 0o600))
+		return path
+	}
+
+	t.Run("legacy decryption_key", func(t *testing.T) {
+		cfg, err := NewConfig(write(t, `{"decryption_key": "aa"}`))
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"aa"}, cfg.Sequencer.Keys())
+	})
+
+	t.Run("both fields", func(t *testing.T) {
+		cfg, err := NewConfig(write(t, `{"decryption_keys": ["aa", "bb"], "decryption_key": "cc"}`))
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"aa", "bb", "cc"}, cfg.Sequencer.Keys())
+	})
+
+	t.Run("legacy env override", func(t *testing.T) {
+		t.Setenv("SCROLL_COORDINATOR_SEQUENCER_DECRYPTION_KEY", "cc")
+		cfg, err := NewConfig(write(t, `{"decryption_keys": ["aa"]}`))
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"aa", "cc"}, cfg.Sequencer.Keys())
 	})
 }

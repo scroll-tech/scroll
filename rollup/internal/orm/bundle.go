@@ -75,6 +75,22 @@ func (o *Bundle) GetLatestBundle(ctx context.Context) (*Bundle, error) {
 	return &latestBundle, nil
 }
 
+// GetBundleByHash returns the bundle with the given hash, or nil if there is none.
+func (o *Bundle) GetBundleByHash(ctx context.Context, hash string) (*Bundle, error) {
+	db := o.db.WithContext(ctx)
+	db = db.Model(&Bundle{})
+	db = db.Where("hash = ?", hash)
+
+	var bundle Bundle
+	if err := db.First(&bundle).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("Bundle.GetBundleByHash error: %w", err)
+	}
+	return &bundle, nil
+}
+
 // GetBundles retrieves selected bundles from the database.
 // The returned bundles are sorted in ascending order by their index.
 // only used in unit tests.

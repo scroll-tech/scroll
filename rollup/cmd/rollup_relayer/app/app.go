@@ -9,11 +9,13 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/scroll-tech/da-codec/encoding"
+	"github.com/scroll-tech/go-ethereum/core"
 	"github.com/scroll-tech/go-ethereum/ethclient"
 	"github.com/scroll-tech/go-ethereum/log"
 	"github.com/scroll-tech/go-ethereum/rollup/l1"
 	"github.com/scroll-tech/go-ethereum/rpc"
 	"github.com/urfave/cli/v2"
+	"gorm.io/gorm"
 
 	"scroll-tech/common/database"
 	"scroll-tech/common/observability"
@@ -23,6 +25,7 @@ import (
 	"scroll-tech/rollup/internal/config"
 	"scroll-tech/rollup/internal/controller/relayer"
 	"scroll-tech/rollup/internal/controller/watcher"
+	"scroll-tech/rollup/internal/orm"
 	rutils "scroll-tech/rollup/internal/utils"
 )
 
@@ -119,6 +122,36 @@ func action(ctx *cli.Context) error {
 	batchProposer := watcher.NewBatchProposer(subCtx, cfg.L2Config.BatchProposerConfig, minCodecVersion, genesis.Config, db, cfg.L2Config.RelayerConfig.ValidiumMode, registry)
 	bundleProposer := watcher.NewBundleProposer(subCtx, cfg.L2Config.BundleProposerConfig, minCodecVersion, genesis.Config, db, registry)
 
+	if cfg.L2Config.RelayerConfig.ValidiumMode {
+		if err = watcher.CheckLastRollupCut(subCtx, db, cfg.L2Config.LastRollupBlock); err != nil {
+			log.Crit("validium mode cannot start", "error", err)
+		}
+		if err = watcher.CheckRollupBatchesCommitted(subCtx, db); err != nil {
+			log.Crit("validium mode cannot start", "error", err)
+		}
+		rotations := watcher.NewKeyRotations(l2client)
+		// Commit no validium batch before the contract upgrade is final on L1.
+		if err = watcher.WaitForEncryptionKey(subCtx, rotations, 10*time.Second); err != nil {
+			log.Crit("failed to wait for the first encryption key", "error", err)
+		}
+		chunkProposer.SetKeyRotations(rotations)
+		batchProposer.SetKeyRotations(rotations)
+		bundleProposer.SetKeyRotations(rotations)
+	} else {
+		if err = checkRollupContract(subCtx, cfg); err != nil {
+			log.Crit("rollup mode cannot start", "error", err)
+		}
+	}
+	if last := cfg.L2Config.LastRollupBlock; last != 0 && !cfg.L2Config.RelayerConfig.ValidiumMode {
+		if err = checkLastRollupBlock(subCtx, cfg, genesis, db, l2client, last); err != nil {
+			log.Crit("last_rollup_block is not valid", "last_rollup_block", last, "error", err)
+		}
+		log.Info("Rollup mode stops at the last rollup block", "last_rollup_block", last)
+		chunkProposer.SetLastRollupBlock(last)
+		batchProposer.SetLastRollupBlock(last)
+		bundleProposer.SetLastRollupBlock(last)
+	}
+
 	l2watcher := watcher.NewL2WatcherClient(subCtx, l2client, cfg.L2Config.Confirmations, cfg.L2Config.L2MessageQueueAddress, cfg.L2Config.WithdrawTrieRootSlot, genesis.Config, db, cfg.L2Config.RelayerConfig.ValidiumMode, registry)
 
 	if cfg.RecoveryConfig != nil && cfg.RecoveryConfig.Enable {
@@ -187,4 +220,56 @@ func Run() {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// checkLastRollupBlock checks block last before the rollup-mode relayer stops at it: the L1 queue
+// is paused, L2 includes every queued message at or before it, and no chunk extends past it.
+func checkLastRollupBlock(ctx context.Context, cfg *config.Config, genesis *core.Genesis, db *gorm.DB, l2client *rpc.Client, last uint64) error {
+	ctx, cancel := context.WithTimeout(ctx, startupCheckTimeout)
+	defer cancel()
+	if genesis.Config.Scroll.L1Config == nil {
+		return fmt.Errorf("the genesis has no scroll.l1Config: the L1 message queue address is unknown")
+	}
+	l1Client, err := ethclient.DialContext(ctx, cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
+	if err != nil {
+		return fmt.Errorf("failed to connect to L1: %w", err)
+	}
+	defer l1Client.Close()
+	queue := genesis.Config.Scroll.L1Config.L1MessageQueueV2Address
+	if err := watcher.CheckLastRollupBlock(ctx, l1Client, l2client, queue, last); err != nil {
+		return err
+	}
+	unchunked, err := orm.NewChunk(db).GetUnchunkedBlockHeight(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to read the chunk height: %w", err)
+	}
+	if unchunked > last+1 {
+		return fmt.Errorf("blocks up to %d are already in chunks, past the last rollup block", unchunked-1)
+	}
+	return nil
+}
+
+// startupCheckTimeout bounds each startup check: the RPC client has no HTTP timeout, and the
+// startup context has no deadline.
+const startupCheckTimeout = 30 * time.Second
+
+// checkRollupContract refuses rollup mode once the L1 contract is the validium contract, for
+// example a rollup-mode restart after operation 2 by mistake. It checks the address that the
+// relayer sends commits to.
+func checkRollupContract(ctx context.Context, cfg *config.Config) error {
+	ctx, cancel := context.WithTimeout(ctx, startupCheckTimeout)
+	defer cancel()
+	l1Client, err := ethclient.DialContext(ctx, cfg.L2Config.RelayerConfig.SenderConfig.Endpoint)
+	if err != nil {
+		return fmt.Errorf("failed to connect to L1: %w", err)
+	}
+	defer l1Client.Close()
+	migrated, err := watcher.RollupContractMigrated(ctx, l1Client, cfg.L2Config.RelayerConfig.RollupContractAddress)
+	if err != nil {
+		return err
+	}
+	if migrated {
+		return fmt.Errorf("ScrollChain is already the validium contract: set validium_mode and restart")
+	}
+	return nil
 }

@@ -35,6 +35,6 @@
     "login_expire_duration_sec": 3600
   },
   "sequencer": {
-    "decryption_key": "<decryption key>"
+    "decryption_keys": ["<decryption key>"]
   }
 }

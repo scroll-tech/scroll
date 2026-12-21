@@ -20,6 +20,10 @@ import (
 
 // ChunkProposer proposes chunks based on available unchunked blocks.
 type ChunkProposer struct {
+	keyRotations        *KeyRotations // set in validium mode
+	lastRollupBlock     uint64        // set in rollup mode for the validium switchover; 0: none
+	lastRollupBlockDone bool          // every block through lastRollupBlock is in a chunk (logged once)
+
 	ctx context.Context
 	db  *gorm.DB
 
@@ -240,6 +244,17 @@ func (p *ChunkProposer) updateDBChunkInfo(chunk *encoding.Chunk, codecVersion en
 	return nil
 }
 
+// SetLastRollupBlock makes the proposer stop at block last: no chunk after it, and the chunk that
+// ends at it is proposed at once (rollup mode, before the validium switchover).
+func (p *ChunkProposer) SetLastRollupBlock(last uint64) {
+	p.lastRollupBlock = last
+}
+
+// SetKeyRotations makes the proposer end a chunk at each encryption key rotation (validium).
+func (p *ChunkProposer) SetKeyRotations(r *KeyRotations) {
+	p.keyRotations = r
+}
+
 func (p *ChunkProposer) ProposeChunk() error {
 	// unchunkedBlockHeight >= 1, assuming genesis batch with chunk 0, block 0 is committed.
 	unchunkedBlockHeight, err := p.chunkOrm.GetUnchunkedBlockHeight(p.ctx)
@@ -269,6 +284,37 @@ func (p *ChunkProposer) ProposeChunk() error {
 			blocks = blocks[:i]
 			hardforkBoundary = true
 			break
+		}
+	}
+
+	lastRollupBlockReached := false
+	if p.lastRollupBlock > 0 {
+		cut, reached := cutAtBlock(len(blocks), p.lastRollupBlock, func(i int) uint64 { return blocks[i].Header.Number.Uint64() })
+		if cut == 0 {
+			if !p.lastRollupBlockDone {
+				p.lastRollupBlockDone = true
+				log.Info("Every block through the last rollup block is in a chunk: waiting for validium mode", "last_rollup_block", p.lastRollupBlock)
+			}
+			return nil // blocks after the last rollup block wait for validium mode
+		}
+		blocks = blocks[:cut]
+		lastRollupBlockReached = reached
+	}
+
+	rotationBoundary := false
+	if p.keyRotations != nil {
+		boundaries, err := p.keyRotations.Boundaries(p.ctx)
+		if err != nil {
+			return fmt.Errorf("failed to read encryption key rotations: %w", err)
+		}
+		consumed, err := blocksConsumed(blocks, boundaries)
+		if err != nil {
+			return err
+		}
+		cut := keyCut(len(blocks), boundaries, func(i int) (uint64, uint64) { return consumed[i][0], consumed[i][1] })
+		if cut < len(blocks) {
+			blocks = blocks[:cut]
+			rotationBoundary = true
 		}
 	}
 
@@ -339,9 +385,15 @@ func (p *ChunkProposer) ProposeChunk() error {
 		return fmt.Errorf("failed to calculate chunk metrics: %w", calcErr)
 	}
 
-	// No breaking condition met, but hardfork boundary reached
-	if hardforkBoundary {
-		log.Info("hardfork boundary reached, proposing chunk",
+	// No breaking condition met, but a hardfork, key rotation or last rollup block boundary reached
+	if hardforkBoundary || rotationBoundary || lastRollupBlockReached {
+		reason := "hardfork"
+		if lastRollupBlockReached {
+			reason = "last rollup block"
+		} else if rotationBoundary {
+			reason = "key rotation"
+		}
+		log.Info("boundary reached, proposing chunk", "reason", reason,
 			"block count", len(chunk.Blocks),
 			"codec version", codecVersion,
 			"start block number", chunk.Blocks[0].Header.Number,

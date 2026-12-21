@@ -30,6 +30,7 @@ type ChunkProverTask struct {
 
 	chunkTaskGetTaskTotal  *prometheus.CounterVec
 	chunkTaskGetTaskProver *prometheus.CounterVec
+	chunkTaskKeyFailure    prometheus.Counter
 }
 
 // NewChunkProverTask new a chunk prover task
@@ -50,6 +51,17 @@ func NewChunkProverTask(cfg *config.Config, chainCfg *params.ChainConfig, db *go
 			Help: "Total number of chunk get task.",
 		}, []string{"fork_name"}),
 		chunkTaskGetTaskProver: newGetTaskCounterVec(promauto.With(reg), "chunk"),
+		chunkTaskKeyFailure: promauto.With(reg).NewCounter(prometheus.CounterOpts{
+			Name: "coordinator_chunk_decryption_key_failure_total",
+			Help: "Chunk tasks not assigned because the validium decryption key could not be resolved.",
+		}),
+	}
+	if cfg.L2 != nil && cfg.L2.ValidiumMode {
+		keys, err := newDecryptionKeys(cfg)
+		if err != nil {
+			log.Crit("Cannot start the coordinator in validium mode: a sequencer decryption key is missing or invalid", "err", err)
+		}
+		cp.decryptionKeys = keys
 	}
 	return cp
 }
@@ -76,6 +88,7 @@ func (cp *ChunkProverTask) Assign(ctx *gin.Context, getTaskParameter *coordinato
 	}
 
 	var chunkTask *orm.Chunk
+	var decryptionKey []byte
 	var hardForkName string
 	for i := 0; i < 5; i++ {
 		var getTaskError error
@@ -136,6 +149,22 @@ func (cp *ChunkProverTask) Assign(ctx *gin.Context, getTaskParameter *coordinato
 		if checkErr != nil {
 			log.Debug("hard fork sanity check failed", "height", getTaskParameter.ProverHeight, "err", checkErr)
 			return nil, nil
+		}
+
+		// Resolve the validium decryption key before any attempt is reserved, so that a failed
+		// lookup (l2geth down or behind) neither consumes the proving budget nor releases a
+		// reservation that this call did not take.
+		if getTaskParameter.Universal && cp.decryptionKeys != nil {
+			key, keyErr := cp.decryptionKeys.forChunk(ctx.Copy(), tmpChunkTask)
+			if keyErr != nil {
+				cp.chunkTaskKeyFailure.Inc()
+				log.Error("Cannot assign the chunk task: no decryption key for its L1 messages",
+					"task_id", tmpChunkTask.Hash, "chunk_index", tmpChunkTask.Index,
+					"l1_messages_before", tmpChunkTask.TotalL1MessagesPoppedBefore,
+					"l1_messages_in_chunk", tmpChunkTask.TotalL1MessagesPoppedInChunk, "err", keyErr)
+				return nil, ErrCoordinatorInternalFailure
+			}
+			decryptionKey = key
 		}
 
 		// we are simply pick the chunk which has been assigned, so don't bother to update attempts or check failed before
@@ -203,7 +232,7 @@ func (cp *ChunkProverTask) Assign(ctx *gin.Context, getTaskParameter *coordinato
 
 	if getTaskParameter.Universal {
 		var metadata []byte
-		taskMsg, metadata, err = cp.applyUniversal(taskMsg)
+		taskMsg, metadata, err = cp.applyUniversal(taskMsg, decryptionKey)
 		if err != nil {
 			cp.recoverActiveAttempts(ctx, chunkTask)
 			log.Error("Generate universal prover task failure", "task_id", chunkTask.Hash, "type", "chunk", "err", err)

@@ -14,7 +14,7 @@ Set your current directory into `tests/prover-e2e` and prepare for doing the loc
 
 + If some files are instructed to be generated, but they have been existed, NEVER refer the content before the generation. They may be left from different setup and contain wrong message for current process.
 
-+ In step 4, if the `l2.validium_mode` is set to true, MUST Ask User for decryption key to fill the `sequencer.decryption_key` field. The key must be a hex string WITHOUT "0x" prefix.
++ In step 4, if the `l2.validium_mode` is set to true, MUST Ask User for decryption key to fill the `sequencer.decryption_keys` list, one entry for every key that l2geth has synced. Each key must be a hex string WITHOUT "0x" prefix.
 
 + Since you are a subagent, **never put any task into background**, keep watching everything until it completed.
 
