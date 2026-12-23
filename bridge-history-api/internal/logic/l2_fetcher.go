@@ -95,6 +95,11 @@ func NewL2FetcherLogic(cfg *config.FetcherConfig, db *gorm.DB, client *ethclient
 		gatewayList = append(gatewayList, common.HexToAddress(cfg.PufferGatewayAddr))
 	}
 
+	if scrGateway := common.HexToAddress(cfg.SCRGatewayAddr); scrGateway != (common.Address{}) {
+		addressList = append(addressList, scrGateway)
+		gatewayList = append(gatewayList, scrGateway)
+	}
+
 	if common.HexToAddress(cfg.BatchBridgeGatewayAddr) != (common.Address{}) {
 		addressList = append(addressList, common.HexToAddress(cfg.BatchBridgeGatewayAddr))
 		gatewayList = append(gatewayList, common.HexToAddress(cfg.BatchBridgeGatewayAddr))

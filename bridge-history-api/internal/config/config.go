@@ -25,6 +25,7 @@ type FetcherConfig struct {
 	USDCGatewayAddr          string `json:"USDCGatewayAddr"`
 	LIDOGatewayAddr          string `json:"LIDOGatewayAddr"`
 	PufferGatewayAddr        string `json:"PufferGatewayAddr"`
+	SCRGatewayAddr           string `json:"SCRGatewayAddr"`
 	ERC721GatewayAddr        string `json:"ERC721GatewayAddr"`
 	ERC1155GatewayAddr       string `json:"ERC1155GatewayAddr"`
 	ScrollChainAddr          string `json:"ScrollChainAddr"`
