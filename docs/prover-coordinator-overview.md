@@ -126,12 +126,12 @@ cd ../../coordinator/build/bin
 ./coordinator_api
 # In another terminal:
 cd zkvm-prover
-# copy config.template.json → config.json, set coordinator base_url
+# copy config.json.template → config.json, set coordinator base_url
 make test_e2e_run
 ```
 
 ### Run containerized E2E test (Docker Compose + Proxy)
-For a production-like setup using Docker containers and the Coordinator Proxy, see [`docs/testing/docker-compose-e2e-guide.md`](../testing/docker-compose-e2e-guide.md).
+For a production-like setup using Docker containers and the Coordinator Proxy, see [`docs/testing/docker-compose-e2e-guide.md`](./testing/docker-compose-e2e-guide.md).
 
 ## Notes for Operators
 
